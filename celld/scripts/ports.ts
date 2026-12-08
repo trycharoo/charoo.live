@@ -24,9 +24,9 @@ export function devWebPort(environment: Environment = process.env): number {
   return readPort(environment.VITE_PORT) ?? workspacePort(0, 5173, environment);
 }
 
-export function devCelldPort(environment: Environment = process.env): number {
+export function devWorkerPort(environment: Environment = process.env): number {
   return (
-    readPort(environment.CELLD_PORT) ?? workspacePort(1, 9876, environment)
+    readPort(environment.WORKER_PORT) ?? workspacePort(1, 8787, environment)
   );
 }
 

@@ -1,8 +1,8 @@
 # Charoo application architecture
 
-This repository implements Charoo's React application using Workers, Hono, Durable Objects, D1, R2 and Queues. Cloudflare production and isolated staging use `wrangler.cloudflare.jsonc` and `wrangler.staging.jsonc`; Celld 0.6.1 remains the local development path and an optional fleet hosting target through `wrangler.jsonc`.
+This repository implements Charoo's React application using Cloudflare Workers, Hono, Durable Objects, D1, R2 and Queues via a single root `wrangler.jsonc`. Local development and the native test harness run on `workerd` through `wrangler dev`.
 
-Read [SRS.md](./SRS.md) for the current product and implementation contract and [AGENTS.md](./AGENTS.md) for agent continuity. The detailed Celld fleet sections below describe that hosting path, not Cloudflare deployment. The original migration did not import PostgreSQL/Redis data.
+Read [SRS.md](./SRS.md) for the current product and implementation contract and [AGENTS.md](./AGENTS.md) for agent continuity. The original migration did not import PostgreSQL/Redis data.
 
 ## Application authorities
 
@@ -17,7 +17,7 @@ Read [SRS.md](./SRS.md) for the current product and implementation contract and 
 | Discovery / RateLimiter                      | Permission-checked discovery invalidations / anonymous HTTP limits                                                                               |
 | R2 / Queues / Cron                           | Private quarantine/approved media, retry delivery and cleanup                                                                                    |
 
-`room_index`, `membership_index`, `invite_index` and `entity_index` in D1 are query aids. Every history, upload, download, socket event and mutation asks the authoritative Room. UUID addresses and `charoo_` SQLite tables isolate application rooms from old demo data. Cloudflare and Celld are configured with Worker name `charoo-live` in their separate deployment targets. Preserve identities and migration history within each target: `Room` is introduced by `v1`, and `v2` appends the other classes.
+`room_index`, `membership_index`, `invite_index` and `entity_index` in D1 are query aids. Every history, upload, download, socket event and mutation asks the authoritative Room. UUID addresses and `charoo_` SQLite tables isolate application rooms from legacy data. Production deploys to Cloudflare Worker `charoo-live` defined in `wrangler.jsonc`. Preserve identities and migration history: `Room` is introduced by `v1`, and `v2` appends the other classes.
 
 ## Commit and recovery protocol
 
@@ -40,33 +40,33 @@ Web Crypto retains AES-256-GCM and the original `iv.tag.body` encoding with room
 
 `src/` contains Charoo's retained React components and CSS; `public/` holds its icons, manifest and service worker. Vite serves development and builds `dist/` for Worker static assets on the selected platform. The service worker bypasses API requests. Frontend changes cover API/transport connections, authenticated uploads, REST message writes and stable room-creation operation IDs.
 
-Separate authenticated notification, room and discovery sockets persist connection metadata for hibernation. Browser transport keeps one active room subscription, reconnects with backoff and reloads history. Socket input accepts only typing/ping; message creation remains REST with `clientMessageId` deduplication. Close code 4001 represents permission revocation, using Celld 0.6.1's permitted application close-code range. Notifications contain invalidations rather than plaintext history.
+Separate authenticated notification, room and discovery sockets persist connection metadata for hibernation. Browser transport keeps one active room subscription, reconnects with backoff and reloads history. Socket input accepts only typing/ping; message creation remains REST with `clientMessageId` deduplication. Close code 4001 represents permission revocation within the permitted application close-code range. Notifications contain invalidations rather than plaintext history.
 
-Provider configuration, scanner capabilities, local commands, native D1 migration and deployment procedures are documented in [README.md](./README.md). Backend tests model interruptions with SQLite; the native suite separately exercises actual Celld storage, queues, provider adapters and a process restart. Live provider credentials and multi-node fleet failover are deployment checks outside local provisioning.
+Provider configuration, scanner capabilities, local commands, D1 migrations and Dashboard Git deployment procedures are documented in [README.md](./README.md). Backend tests model interruptions with SQLite; the native suite separately exercises local `wrangler dev` (`workerd`) storage, queues, provider adapters and a process restart. Live provider credentials remain deployment checks outside local provisioning.
 
 ---
 
 # Architecture
 
-This section describes the shared application structure and its Celld foundation. Hosting-specific fleet operations are identified below; use the Cloudflare configuration and commands for Cloudflare production. The goal remains a small application structure built on native platform bindings.
+This section describes the shared application structure and its Cloudflare Workers / Durable Objects design. The goal remains a small application structure built on native platform bindings.
 
 ## 1. Principles
 
-1. **Use the selected runtime's native bindings.** Cloudflare is the production target; Celld is the local/optional fleet target. Use the shared Workers, Durable Objects, Queues, Cron, D1, R2 and other supported surfaces directly; verify compatibility on the affected platform.
+1. **Use Cloudflare's native bindings.** Use Workers, Durable Objects, Queues, Cron, D1, R2 and `ASSETS` directly; verify compatibility on `workerd`/Cloudflare.
 2. **Hono owns the public HTTP boundary, with RESTful HTTP as the default client contract.** It handles routing, authentication/authorization context, validation, middleware, errors, and public HTTP/WebSocket URLs.
 3. **Durable Objects own stateful identities.** Use them when one logical entity needs a single consistent owner, durable local state, serialized coordination, alarms, or long-lived connections.
-4. **Prefer native Durable Object RPC internally.** If a Worker wants to tell a Durable Object to do something, method-style RPC is normally clearer than inventing an internal HTTP endpoint. Verify the shared RPC surface on the selected runtime.
+4. **Prefer native Durable Object RPC internally.** If a Worker wants to tell a Durable Object to do something, method-style RPC is normally clearer than inventing an internal HTTP endpoint. Keep the explicit client interface in `celld/env.ts` aligned with the RPC surface.
 5. **Use Durable Object `fetch()` when HTTP semantics are actually useful.** WebSocket upgrades are the main example.
 6. **Keep domain logic independent of transport.** Hono routes, queue consumers, workflows, and Durable Objects should be able to call shared feature code rather than embedding business logic in transport handlers.
-7. **Keep deployment targets explicit.** Use root `wrangler.cloudflare.jsonc` for Cloudflare and root `wrangler.jsonc` for Celld.
-8. **Use the command for the intended target.** `pnpm dev:celld` and `pnpm run deploy` invoke Celld; `pnpm run deploy:cloudflare` invokes Wrangler for Cloudflare.
-9. **Keep application environment separate from fleet/infrastructure environment.**
+7. **Keep configuration consolidated.** Root `wrangler.jsonc` owns production, Preview URLs, and local `wrangler dev`.
+8. **Use explicit repository commands.** `pnpm dev:worker` runs local `wrangler dev`; `pnpm run check:deploy` builds and dry-runs `wrangler.jsonc`; Cloudflare Dashboard Git deployment publishes production and previews.
+9. **Keep Worker runtime variables separate from build/CI credentials.**
 10. **Add complexity only after a concrete requirement appears.**
 
 ## 2. Default stack
 
 ```text
-Cloudflare Workers (production) / Celld (local or fleet)
+Cloudflare Workers / workerd
   +
 Hono
   +
@@ -96,7 +96,7 @@ OpenAPI is not part of the baseline. It can be added when the application has ex
 
 ### Reference chat application
 
-Charoo exercises the Celld architecture with authenticated rooms, encrypted history, relationships and provider effects. The following flows use the implemented application interfaces.
+Charoo exercises this architecture with authenticated rooms, encrypted history, relationships and provider effects. The following flows use the implemented application interfaces.
 
 ```text
                     Browser
@@ -147,10 +147,10 @@ The normal request path is:
 Internet
    |
    v
-TLS / ingress / load balancer
+Cloudflare Edge / TLS
    |
    v
-Celld public Worker listener
+Worker Fetch Gateway (crawler throttling + ASSETS)
    |
    v
 Hono
@@ -165,15 +165,10 @@ Hono
 Clients do not need to know:
 
 - Durable Object IDs,
-- which Celld node owns an object,
-- fleet peer addresses,
-- internal Celld routes,
 - storage placement,
-- ownership handoff behavior.
+- internal binding names or queue topology.
 
-Those concerns remain inside Celld and the application bindings.
-
-Celld also has an internal listener for fleet/operator traffic. That surface is infrastructure, not the application API, and must not be exposed as the client contract.
+Those concerns remain inside the Cloudflare Worker runtime and bindings.
 
 ## 4. Hono as the front door
 
@@ -206,11 +201,11 @@ env.RIDE.getByName(rideId)
 ride.acceptDriver(driverId)
 ```
 
-The public interface is RESTful HTTP. The internal stateful call is Celld RPC.
+The public interface is RESTful HTTP. The internal stateful call is Durable Object RPC.
 
 This keeps the public API stable even if the internal Durable Object model evolves.
 
-## 5. RESTful public API, Celld RPC internally
+## 5. RESTful public API, Durable Object RPC internally
 
 The default public API is RESTful HTTP through Hono.
 
@@ -221,7 +216,7 @@ Web / mobile / service client
             v
         Hono REST API
             |
-            | native Celld RPC when stateful work is needed
+            | native Durable Object RPC when stateful work is needed
             v
       Durable Object
 ```
@@ -254,9 +249,9 @@ TypeScript consumers may use `hono/client` as a compile-time convenience over th
 
 That client is optional and must not become the architectural contract or drive route design. The HTTP resources, methods, status codes, and payloads remain the public API.
 
-### Internal Celld RPC
+### Internal Durable Object RPC
 
-A Worker or another Celld runtime component can call a method on a Durable Object stub.
+A Worker or another Durable Object can call a method on a Durable Object stub.
 
 ```text
 Hono REST route
@@ -340,7 +335,7 @@ live stateful connection
 
 The Worker/Hono route is responsible for the initial public contract. It forwards the upgrade request to the selected Durable Object with `stub.fetch(request)`.
 
-Once the Durable Object accepts the connection, Celld carries WebSocket events to that object. Hono does not need to parse every frame.
+Once the Durable Object accepts the connection, the Workers runtime carries WebSocket events to that object. Hono does not need to parse every frame.
 
 This makes Durable Objects a natural place for chat rooms, live ride state, presence, and other stateful realtime coordination.
 
@@ -348,41 +343,39 @@ Clients must tolerate reconnects. Durable Object ownership can move, and a WebSo
 
 ## 8. Project layout
 
-This repository represents the **mixed-project** layout: Celld is one part of a repository that may also contain a frontend.
+This repository represents a **mixed-project** layout: the frontend and Cloudflare Worker source share one repository (the Worker source tree retains the `celld/` directory path from the initial migration).
 
 ```text
 project/
-├── src/                         # frontend/application source, if present
+├── src/                         # React frontend source
 ├── public/
 │
-├── celld/
+├── celld/                       # Worker, Hono routes, DOs, and migrations
 │   ├── index.ts                 # runtime composition only
 │   ├── env.ts                   # explicit Worker env contract
 │   │
 │   ├── http/
-│   │   └── app.ts               # Hono public API
+│   │   ├── app.ts               # Hono public API
+│   │   └── gateway.ts           # crawler throttling + ASSETS routing
 │   │
 │   ├── durable-objects/
 │   │   └── room.ts              # example stateful entity
 │   │
 │   └── scripts/
 │       ├── env.ts               # shared env-loading helpers
-│       ├── dev.ts               # writes .dev.vars + celld dev
-│       └── deploy.ts            # temporary deploy config + celld deploy
+│       ├── setup.ts             # initializes local .dev.vars
+│       ├── dev.ts               # validates .dev.vars + launches wrangler dev
+│       ├── admin.ts             # operator role grant via wrangler d1
+│       └── native-test.ts       # isolated workerd + Playwright suite
 │
-├── wrangler.jsonc
-├── .env
-├── .env.example
-├── .env.prod.example
-├── .dev.vars                    # generated, ignored
-├── .wrangler.deploy.jsonc       # generated, ignored
-├── .celld/                      # local Celld state, ignored
+├── wrangler.jsonc               # canonical Cloudflare & local Wrangler config
+├── .dev.vars                    # local Wrangler vars/secrets, ignored
+├── .dev.vars.example            # documented local template
+├── .wrangler/                   # local Wrangler state, ignored
 └── ...
 ```
 
 Do not create empty architectural directories. Add `queues/`, `workflows/`, `scheduled/`, `features/`, or `migrations/` when the application actually needs them.
-
-For a Celld-only repository, an extra `celld/` namespace is unnecessary; ordinary `src/` can be the application root.
 
 ## 9. Runtime entrypoint
 
@@ -393,11 +386,10 @@ Its purpose is runtime composition:
 ```text
 celld/index.ts
   |
-  +-- default.fetch -> Hono
+  +-- default.fetch -> gateway -> Hono / ASSETS
   +-- exported Durable Object classes
-  +-- queue handler, when added
-  +-- scheduled handler, when added
-  +-- other Celld runtime exports, when added
+  +-- queue handler
+  +-- scheduled handler
 ```
 
 Business logic should not accumulate in the entrypoint.
@@ -474,27 +466,21 @@ An application does not need a mandatory `APP_ENV`; the invoked command already 
 
 ## 13. Application environment
 
-The project uses:
+Local development uses `.dev.vars` (documented by `.dev.vars.example`):
 
-```text
-.env
-.env.example
-.env.prod.example
-```
+- `.dev.vars` is the local/private Wrangler vars and secrets file, overriding `wrangler.jsonc` `vars` during `wrangler dev`.
+- `.dev.vars.example` documents development values.
+- Production nonsecret variables live in `wrangler.jsonc` `vars`, and production secrets live in Cloudflare Dashboard Worker Secrets.
 
-- `.env` is the local/private application configuration source.
-- `.env.example` documents development values.
-- `.env.prod.example` documents the production contract.
-
-Resolution is:
+Local script validation resolves:
 
 ```text
 process environment
         ↓ overrides
-.env
+.dev.vars (or .env fallback)
 ```
 
-This means CI or production infrastructure can supply process environment variables without creating a persistent `.env` file.
+This means CI or local tooling can override individual settings via process environment variables without modifying `.dev.vars`.
 
 ## 14. Worker environment allowlist
 
@@ -513,7 +499,7 @@ That boundary prevents accidental exposure of values such as:
 
 Development and production share the same Worker environment declaration.
 
-## 15. Application config versus fleet config
+## 15. Application config versus build/CI environment
 
 Application environment variables belong to the Worker/application contract.
 
@@ -527,61 +513,40 @@ GOOGLE_CLIENT_SECRET
 RESEND_API_KEY
 ```
 
-The application uses D1 and Durable Object SQLite instead of PostgreSQL, Durable Objects and Queues instead of Redis, the `MEDIA` R2 binding instead of application S3 credentials, and Resend HTTP instead of SMTP. The original application's `DATABASE_URL`, `REDIS_URL`, `S3_*`, `SMTP_URL`, `PORT` and `TRUST_PROXY_CIDRS` settings are outside the Worker allowlist. Current provider groups and the migration mapping are documented in [README.md](./README.md#application-environment).
+The application uses D1 and Durable Object SQLite instead of PostgreSQL, Durable Objects and Queues instead of Redis, the `MEDIA` R2 binding instead of application S3 credentials, and Resend HTTP instead of SMTP. Legacy settings such as `DATABASE_URL`, `REDIS_URL`, `S3_*`, `SMTP_URL`, `PORT` and `TRUST_PROXY_CIDRS` are outside the Worker allowlist. Current provider groups and the migration mapping are documented in [README.md](./README.md#application-environment).
 
-Celld fleet/deployment configuration is separate.
-
-Examples:
-
-```text
-CELLD_BUCKET
-S3_ENDPOINT
-AWS_REGION
-AWS credentials
-GCP credentials
-Azure credentials
-CELLD_ADDR
-CELLD_ADVERTISE
-```
-
-The project does not prescribe how infrastructure supplies these values.
+Build, CI, and local tooling variables (such as `CONDUCTOR_PORT`, `VITE_PORT`, `WORKER_PORT`, or Cloudflare API tokens) stay out of Worker bindings.
 
 ## 16. Wrangler
 
-There are three explicit root configurations: `wrangler.cloudflare.jsonc` for Cloudflare production, `wrangler.staging.jsonc` for isolated Cloudflare staging, and `wrangler.jsonc` for Celld development/fleet tooling. Keep shared bindings and class migration sequences consistent across targets when changing the shared runtime; preserve each target's account, resource and environment settings.
+Root `wrangler.jsonc` is the sole Wrangler configuration for Cloudflare production, Cloudflare Preview deployments, and local `wrangler dev`. Its root location preserves project-relative entrypoints, assets and migration paths, and the file remains free of secret values. Production receives managed Worker Secrets via the Cloudflare Dashboard; local development uses `.dev.vars` (`.secrets.cloudflare*.json` and `.dev.vars` remain gitignored).
 
-The root location preserves project-relative entrypoints, assets and migration paths. Both files remain free of secret values. Cloudflare receives managed secret bindings; the Celld deployment wrapper uses its separate private environment/configuration path.
+`wrangler.jsonc` deliberately omits `"secrets": { "required": [...] }` so `wrangler dev` loads all optional provider variables from `.dev.vars`, and omits `routes` so the dashboard-attached `chat.charoo.live` custom domain stays managed in Cloudflare Dashboard Domains & Routes while local `wrangler dev` keeps its local origin.
 
 ## 17. Development
 
-In a mixed frontend/Celld project:
+In a mixed frontend/Worker project:
 
 ```text
-pnpm dev        -> frontend framework
-pnpm dev:celld  -> Celld
+pnpm dev         -> Vite frontend dev server
+pnpm dev:worker  -> wrangler dev (workerd)
 ```
 
-`pnpm dev:celld`:
+`pnpm dev:worker`:
 
-1. loads optional `.env`,
+1. loads `.dev.vars` (or `.env` fallback / `WRANGLER_DEV_VARS_FILE`),
 2. overlays the current process environment,
-3. selects and validates the Worker environment,
-4. writes `.dev.vars`,
-5. builds Vite assets if missing, then runs `celld dev .`.
+3. validates the Worker environment and resolves `WORKER_PORT` (`8787` default or `CONDUCTOR_PORT + 1`),
+4. builds Vite assets with `NODE_ENV=development` if missing,
+5. launches `wrangler dev --ip 127.0.0.1` with the rebased `WEB_ORIGIN` `--var`.
 
-Celld keeps local durable state under `.celld/dev`.
-
-Do not add a normal `dev:clean` abstraction. If a developer intentionally wants empty state, use:
-
-```bash
-celld dev . --clean
-```
+Wrangler keeps local durable state under `.wrangler/state`.
 
 ## 18. Frontend development
 
-Charoo uses React and Vite in development, with API/socket traffic proxied to Celld. Production serves the Vite build from Celld assets.
+Charoo uses React and Vite in development, with API/socket traffic proxied to `wrangler dev`. Production serves the Vite build through the Worker `ASSETS` binding.
 
-For a framework-based frontend with its own dev server, proxy API and WebSocket requests to local Celld:
+For a framework-based frontend with its own dev server, proxy API and WebSocket requests to local `wrangler dev`:
 
 ```text
 Browser
@@ -591,180 +556,64 @@ frontend dev server
    |
    +-- frontend
    |
-   +-- /api/* ------> workspace Celld port (`CONDUCTOR_PORT + 1`, default 9876)
+   +-- /api/* ------> workspace Worker port (`CONDUCTOR_PORT + 1`, default 8787)
 ```
 
 This preserves production-like URLs and avoids development-only CORS configuration.
 
-The proxy implementation is frontend-framework-specific. In production, point Celld's asset directory at the framework's build output so the app and API can share one origin.
-
 ## 19. Static frontend assets
 
-For the reference SPA, the root Wrangler configuration also declares:
+Root `wrangler.jsonc` declares:
 
 ```text
 assets.directory = ./dist
 assets.not_found_handling = single-page-application
-assets.run_worker_first = /api/* and /health
+assets.binding = ASSETS
+assets.run_worker_first = true
 ```
 
-Celld's asset layer serves frontend files directly. API and health routes skip asset lookup and run the Worker first. Navigation misses fall back to `index.html`, making the frontend a single-page application.
+The [fetch gateway](./celld/http/gateway.ts) throttles self-declared crawlers before forwarding API/health requests to Hono or frontend requests to `ASSETS.fetch()`. A separate bucket in the existing `RateLimiter` Durable Object allows 30 requests/minute per trusted client IP (configurable with `CRAWLER_REQUESTS_PER_MINUTE`), shared across paths and crawler identities. Health checks are exempt; missing trusted IPs skip this quota. The asset binding retains SPA fallback and generated headers without initializing the application or looking up sessions. Ordinary browser user agents incur no crawler Durable Object call, though all Cloudflare asset requests invoke the Worker. See [ADR-02](./docs/engineering/ARCHITECTURE_DECISIONS.md#adr-02-throttle-self-declared-crawlers-before-asset-and-api-work) for the heuristic and cost limits.
 
-Cloudflare production/staging instead bind `ASSETS` and set `run_worker_first = true`. The [fetch gateway](./celld/http/gateway.ts) throttles self-declared crawlers before forwarding API/health requests to Hono or frontend requests to `ASSETS.fetch()`. A separate bucket in the existing RateLimiter Durable Object allows 30 requests/minute per trusted client IP (configurable with `CRAWLER_REQUESTS_PER_MINUTE`), shared across paths and crawler identities. Health checks are exempt; missing trusted IPs skip this quota. The asset binding retains SPA fallback and generated headers without initializing the application or looking up sessions. Ordinary browser user agents incur no crawler Durable Object call, though all Cloudflare asset requests now invoke the Worker. Celld's static responses remain outside this gateway. See [ADR-02](./docs/engineering/ARCHITECTURE_DECISIONS.md#adr-02-throttle-self-declared-crawlers-before-asset-and-api-work) for the heuristic and cost limits.
+React/Vite compiles Charoo into `dist/`. `pnpm build` reads `wrangler.jsonc` `vars` automatically (`NODE_ENV`, `WEB_ORIGIN`, `LIVEKIT_URL`), overridable via `process.env` (for example `NODE_ENV=development pnpm build` for local HTTP testing). The build emits `_headers` with CSP, MIME protection and asset cache rules. Browser bundles always use React's production mode for builds, independently of the Worker's local `NODE_ENV`. LiveKit's configured origins are included in the CSP; provider secrets never enter the browser bundle.
 
-React/Vite compiles Charoo into `dist/`. The build emits `_headers` with CSP, MIME protection and asset cache rules. Browser bundles always use React's production mode for builds, independently of the Worker's local `NODE_ENV`. LiveKit's configured origins are included in the CSP; provider secrets never enter the browser bundle.
+## 20. Production and Preview deployment
 
-## 20. Production deployment
+Cloudflare production and branch/PR previews deploy via Cloudflare Dashboard Git integration (Workers Builds) reading root `wrangler.jsonc` (`pnpm run build`, followed by `wrangler deploy` / preview upload).
 
-Cloudflare production uses `pnpm run deploy:cloudflare`, targeting `wrangler.cloudflare.jsonc`. Apply D1 migrations with `pnpm run db:migrate:cloudflare`. Its build reads public production settings from that configuration; secrets are uploaded separately with Wrangler. See [README.md](./README.md#cloudflare-deployment).
+- `"workers_dev": false` disables the public `charoo-live.*.workers.dev` hostname; production traffic is served exclusively through the dashboard-managed `chat.charoo.live` custom domain matching `WEB_ORIGIN`.
+- `"preview_urls": true` enables Preview URLs for Dashboard builds. Preview hostnames still enforce `WEB_ORIGIN` (returning `403 Untrusted origin` on writes/WebSockets unless `WEB_ORIGIN` is configured for a preview origin) and share top-level D1/R2/Queue bindings unless isolated via Cloudflare Worker Previews.
+- Apply remote D1 migrations with `pnpm run db:migrate:remote` before releasing schema changes; the Worker does not run migrations in production and intentionally returns `503` when migrations are pending.
 
-For the optional Celld fleet target, the command is:
-
-```bash
-pnpm run deploy
-```
-
-The wrapper ultimately invokes native:
-
-```text
-celld deploy
-```
-
-That native fleet wrapper does not invoke `wrangler deploy`. The following fleet-specific sections describe Celld deployment and do not prescribe Cloudflare's secret or hosting behavior.
-
-## 21. Celld fleet Worker variables
-
-Native `celld deploy` does not read `.dev.vars` into production Worker bindings.
-
-The deploy script therefore creates a temporary root deployment configuration:
-
-```text
-process env + optional .env
-          |
-          v
-      celld/env.ts
-          |
-   select + validate
-          |
-          v
-    wrangler.jsonc
-          +
-      Worker vars
-          |
-          v
-.wrangler.deploy.jsonc
-          |
-          v
-     celld deploy
-```
-
-The canonical Wrangler file remains unchanged.
-
-The temporary file is ignored, is written with restrictive permissions when the host supports them, is never logged, and is removed after deployment when practical.
-
-## 22. Fleet deployment model
-
-```text
-developer / CI
-      |
-      v
- pnpm run deploy
-      |
-      v
- celld deploy
-      |
-      v
- fleet object store
-      |
-      +-- deployment modules
-      +-- manifest
-      +-- assets
-      +-- runtime bindings
-      +-- container images, when used
-      +-- current deployment pointer
-      |
-      v
- Celld fleet nodes
-```
-
-The deployment is published to the fleet store and the fleet converges on the selected deployment.
-
-Application deployment does not require pushing code to every node individually.
-
-Only one deployment writer should publish to a fleet at a time. Deployment serialization belongs to CI/infrastructure rather than this application boilerplate.
-
-## 23. Fleet bucket security
-
-The fleet object store is a root-level administrative trust boundary.
-
-A principal that can replace fleet deployment state is already capable of controlling the application runtime, so this standard does not add a second home-grown encryption system around Worker string bindings.
-
-Require normal root-level controls instead:
-
-- private bucket/container access,
-- least-privilege fleet credentials,
-- transport security,
-- provider encryption at rest,
-- credential rotation,
-- auditing where available.
-
-## 24. Persistent identities and migrations
+## 21. Persistent identities and migrations
 
 Treat these as persistent schema rather than cosmetic names:
 
-- Worker/script name,
+- Worker/script name (`charoo-live`),
 - Durable Object class names,
 - Durable Object binding names,
-- Durable Object migration tags,
-- D1 identities,
-- KV namespace identities,
-- queue identities,
-- workflow identities,
-- R2 logical names.
+- Durable Object migration tags (`v1`, `v2`, ...),
+- D1 identities (`charoo-d1-db` / `7db6b08c-c9ef-44ae-8815-0c789eac81ff`),
+- queue identities (`charoo-jobs`, `charoo-jobs-dead-letter`),
+- R2 bucket names (`charoo-media`).
 
-Do not casually rename them.
+Do not casually rename them. Durable Object and D1 migrations must remain append-only after production deployment.
 
-Durable Object migrations should be append-only after production deployment unless Celld explicitly supports the intended transition.
-
-## 25. Runtime version compatibility
-
-Prefer the same Celld release for deployment tooling and fleet nodes.
-
-Do not assume a project built with newer runtime features will work safely on older nodes.
-
-How Celld binaries are distributed or upgraded is infrastructure-specific and outside the application standard.
-
-## 26. Command surface
-
-The boilerplate intentionally keeps commands small:
+## 22. Command surface
 
 ```text
-pnpm dev:celld
+pnpm setup
+pnpm dev
+pnpm dev:worker
 pnpm typecheck
 pnpm test
 pnpm check
-pnpm run deploy
+pnpm run check:deploy
+pnpm run db:migrate:local
+pnpm run db:migrate:remote
+pnpm test:native
 ```
 
-A mixed frontend repository additionally owns its framework-native `pnpm dev` and `pnpm build`.
-
-Avoid baseline commands such as:
-
-```text
-dev:clean
-dev:fleet
-dev:all
-deploy:dev
-deploy:staging
-deploy:beta
-deploy:prod
-preview
-doctor
-```
-
-until a real workflow requires them.
-
-## 27. Decision guide
+## 23. Decision guide
 
 Use these defaults when adding functionality.
 
@@ -785,27 +634,7 @@ Use these defaults when adding functionality.
 
 Do not use a Durable Object merely because one is available. Use it when the ownership/state model benefits from one.
 
-## 28. What is intentionally not standardized
-
-This boilerplate does not select:
-
-- frontend framework,
-- ORM,
-- PostgreSQL provider,
-- authentication provider,
-- secrets manager,
-- CI vendor,
-- cloud vendor,
-- container platform,
-- ingress product,
-- DNS provider,
-- observability vendor,
-- infrastructure-as-code tool,
-- repository-composition strategy.
-
-Those are application or infrastructure decisions.
-
-## 29. Final architecture
+## 24. Final architecture
 
 ```text
                       PUBLIC
@@ -816,8 +645,8 @@ Those are application or infrastructure decisions.
                         |
                         v
                +------------------+
-               |  Celld Worker    |
-               |      Hono        |
+               |  Worker Gateway  |
+               |   Hono / ASSETS  |
                | auth / validate  |
                | route / errors   |
                +---------+--------+
@@ -826,8 +655,8 @@ Those are application or infrastructure decisions.
             |            |             |
             | RPC        | fetch()     | bindings
             v            v             v
-       Durable       Durable        KV / D1 /
-       Object        Object         R2 / Queue
+       Durable       Durable        D1 / R2 /
+       Object        Object         Queue / Cron
        methods       HTTP/WS
             |            |
             +------+-----+
@@ -835,13 +664,12 @@ Those are application or infrastructure decisions.
                    v
           state + coordination
 
-Other Celld execution surfaces:
+Other Worker execution surfaces:
 
 Queue ----------+
-Workflow -------+----> shared application / feature logic
-Scheduled ------+
+Scheduled ------+----> shared application / feature logic
 ```
 
 The governing rule is:
 
-> Use Celld primitives directly. Use RESTful HTTP through Hono for the public API. Prefer native RPC for internal stateful calls. Use Durable Object fetch/WebSockets when HTTP semantics are useful. Keep business logic independent of transport. Keep deployment native. Add complexity only when a concrete requirement appears.
+> Use Cloudflare Workers primitives directly. Use RESTful HTTP through Hono for the public API. Prefer native RPC for internal stateful calls. Use Durable Object fetch/WebSockets when HTTP semantics are useful. Keep business logic independent of transport. Add complexity only when a concrete requirement appears.

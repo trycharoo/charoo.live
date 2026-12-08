@@ -37,7 +37,7 @@ export const uuid = (value: string | undefined) =>
     .parse(value);
 // Browsers treat localhost and 127.0.0.1 as separate origins even when they
 // reach the same Vite server. Accept that alias only on the configured port;
-// Vite normalizes same-origin fallback-port requests before proxying to Celld.
+// Vite normalizes same-origin fallback-port requests before proxying to the Worker.
 export function trustedOrigin(
   env: Pick<Env, "WEB_ORIGIN" | "ADMIN_ORIGIN" | "NODE_ENV">,
   origin: string | undefined | null,

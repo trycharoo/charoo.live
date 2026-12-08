@@ -30,16 +30,25 @@ export async function ensureSchema(env: Env) {
     } catch {}
     if (!ready) throw new Error("DATABASE_NOT_MIGRATED");
   } else {
-    await env.DB.exec(
+    await env.DB.prepare(
       "CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-    );
-    for (const [name, sql] of migrations)
+    ).run();
+    for (const [name, sql] of migrations) {
       if (
         !(await first(env, "SELECT 1 FROM d1_migrations WHERE name=?", [name]))
-      )
-        await env.DB.exec(
-          sql + `\nINSERT INTO d1_migrations(name) VALUES('${name}');`,
-        );
+      ) {
+        const statements = sql
+          .split(";")
+          .map((statement) => statement.trim())
+          .filter(Boolean);
+        await env.DB.batch([
+          ...statements.map((statement) => env.DB.prepare(statement)),
+          env.DB.prepare("INSERT INTO d1_migrations(name) VALUES(?)").bind(
+            name,
+          ),
+        ]);
+      }
+    }
   }
   await run(
     env,

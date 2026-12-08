@@ -543,7 +543,7 @@ test("prepare restart persistence", async ({ browser }) => {
   try {
     const r = await group(a, "Restart room");
     const message = {
-      text: "Persist across a Celld restart",
+      text: "Persist across a Worker restart",
       clientMessageId: crypto.randomUUID(),
     };
     expect(

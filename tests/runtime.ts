@@ -1,4 +1,4 @@
-// SQLite-backed test adapters. The browser suite separately runs the real Celld runtime.
+// SQLite-backed test adapters. The native suite separately runs local workerd via Wrangler.
 import { DatabaseSync } from "node:sqlite";
 import { AppCoordinator } from "../celld/durable-objects/app";
 import { Room } from "../celld/durable-objects/room";

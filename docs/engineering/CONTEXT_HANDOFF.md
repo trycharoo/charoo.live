@@ -1,43 +1,32 @@
 # Charoo shared engineering handoff
 
-Updated **2026-11-16** after authorized crawler implementation and production recovery. [SRS.md](../../SRS.md) remains canonical. Recheck repository and external state before continuing; completed production actions below must not be replayed blindly.
+Updated **2026-12-08** after consolidating onto a single Cloudflare-only `wrangler.jsonc`, removing Celld and staging configuration, and migrating local development/native scripts to `wrangler dev`. [SRS.md](../../SRS.md) remains canonical. Recheck repository and external state before continuing.
 
 | Field | Current state |
 | --- | --- |
-| Repository / workspace | Charoo / `dhaka` |
-| Branch / base | `dJangg0/crawler-rate-limit-production-fix` / `origin/main` at `f9fff705664d8079f6860acc988c72914e2dfce6` |
-| Objective / delivery | Add crawler throttling; diagnose and repair production startup; record the change in a new PR. Production recovered; [PR #15](https://github.com/trycharoo/charoo.live/pull/15) is open. The user subsequently requested committing and pushing all remaining workspace changes. |
-| Production | `charoo-live`, https://chat.charoo.live; version `3b93037b-d14f-4274-8678-9cb82a7f2d91` |
-| Task checkpoint | `.context/handoffs/production-503-root.md`; crawler implementation details in `.context/handoffs/crawler-rate-limit-root.md` |
+| Repository / workspace | Charoo / `filthy-camel` |
+| Branch / base | `fix/wrangler-config-production-safety` / `main` (`518bc957b40095ce26fdd5384e54c93db0a41ed4`) |
+| Objective / delivery | Consolidate onto one standard `wrangler.jsonc` for Cloudflare Dashboard Git deployment (`workers_dev: false`, `preview_urls: true`) and local `wrangler dev`, drop Celld and `wrangler.staging.jsonc`, and resolve `IMP-09`, `IMP-10`, and `IMP-11`. |
+| Production target | `charoo-live`, `https://chat.charoo.live` (`wrangler.jsonc`, dashboard-managed custom domain) |
+| Decisions | [ADR-03](ARCHITECTURE_DECISIONS.md#adr-03-single-cloudflare-wranglerjsonc-dashboard-git-deployment-and-local-wrangler-dev) |
 
 ## Implementation
 
-- The fetch gateway reuses RateLimiter for a separate durable per-trusted-IP crawler quota: default 30 requests per 60-second window, configurable through `CRAWLER_REQUESTS_PER_MINUTE`. Paths, methods and crawler identities share allowance. Excess returns `429` with no-store and Retry-After 60; limiter failure returns sanitized `503`; HEAD rejection bodies are empty. Health checks are exempt. Missing trusted IP skips this quota.
-- Cloudflare production/staging use Worker-first routing and `ASSETS.fetch` for frontend files, retaining asset headers and SPA fallback without application/session work. Ordinary browser agents skip crawler RPCs. All Cloudflare assets now invoke Worker; crawler checks add DO calls. Celld retains asset-first behavior, so its static files are outside this quota.
-- Guest access and optional sign-in remain available. Existing guest-session quota is 10/hour per client key; general API quota is 180/minute. No mandatory login or CAPTCHA added. User-agent detection is evadable, and shared/distributed IPs limit precision. Traffic effectiveness and cost remain unmeasured.
-- SRS BE-05, architecture/README, ADR-02 and the implementation matrix record the contract and verification limits.
-
-## Production incident and authorized recovery
-
-- After the user's deployment of version `bc3048a6-3db6-4392-906b-ed00ed51bbef`, HTML loaded but API health returned `503`. Metadata-only checks confirmed production had migrations 0001–0004 but lacked `0005_profile_pictures.sql`. The existing readiness gate correctly refused startup. The deploy script publishes code; it does not apply database migrations.
-- The same deployment reverted WEB_ORIGIN to the Workers URL; custom-domain Origin requests failed `403`. The checked-in production origin and README now use `https://chat.charoo.live`, guarded by a regression assertion.
-- The user explicitly authorized the fix and a new PR. Applied existing migration **0005** to production D1 `7db6b08c-c9ef-44ae-8815-0c789eac81ff` at **2026-11-16 14:41:40 UTC**. It adds the profile-picture table/index; no deletion or backfill. No migrations remain pending.
-- Published corrected production Worker version **`3b93037b-d14f-4274-8678-9cb82a7f2d91`**, created **2026-11-16T14:42:12.918Z**. Existing resource identities and secret bindings retained; secrets were not replaced. Do not reapply migrations or deploy again without checking current state and the next task's scope.
-- Verified both production hostnames: API health `200`; custom-origin provider discovery `200` with exact CORS; unauthenticated account access `401`; foreign origins `403`. Google provider availability remains true. No real user sessions, conversations, signed-in workflows or provider completion were exercised.
-
-## Historical deployment review
-
-[Deployment drift review](DEPLOYMENT_DRIFT_REVIEW.md) preserves the read-only investigation before the production rollout and recovery. Its older versions, missing-feature observations and production-origin discrepancy describe that snapshot; the recovery above supersedes those states. Earlier metadata found the newer source already on main while production served older code, and could not inspect Workers Builds trigger settings. No changes to deployment automation were made.
+- **Single `wrangler.jsonc`:** Deleted `wrangler.cloudflare.jsonc` and `wrangler.staging.jsonc`. Root `wrangler.jsonc` configures `charoo-live` with `"workers_dev": false`, `"preview_urls": true`, `ASSETS` (`run_worker_first: true`), `vars` (`WEB_ORIGIN: "https://chat.charoo.live"`, `NODE_ENV: "production"`, `TRUSTED_CLIENT_IP_HEADER: "CF-Connecting-IP"`, `CRAWLER_REQUESTS_PER_MINUTE: "30"`), and all DO/D1/R2/Queue bindings. `routes` is omitted so `chat.charoo.live` stays dashboard-managed and `wrangler dev` keeps its local origin; `secrets` is omitted so `wrangler dev` loads all `.dev.vars` keys.
+- **Tooling & Vite:** Removed Celld scripts (`cli.ts`, `deploy.ts`, `migrate.ts`) and `.env*.example`; added `.dev.vars.example`. `vite.config.ts` reads `wrangler.jsonc` `vars` on `pnpm build` (allowing `NODE_ENV=development` overrides) and `.dev.vars`/`.env` on `pnpm dev` (proxying to `WORKER_PORT` default `8787`). Migrated `setup.ts`, `dev.ts`, `admin.ts`, `native-test.ts`, `package.json`, and `.github/workflows/check.yml` to Wrangler (`workerd`).
+- **Fixes (`IMP-09`, `IMP-10`, `IMP-11`):** `dev.ts` resolves `WORKER_PORT` from the merged `.dev.vars`/env and launches `wrangler dev` directly without stale-port reuse. `celld/shared/migrations.ts` runs development migrations via `env.DB.batch` instead of multiline `env.DB.exec()`.
+- **Preview deployment caveats:** Because `trustedOrigin` (`BE-05`) enforces exact `WEB_ORIGIN`, browser writes/WebSockets on generated `*.workers.dev` preview URLs fail `403 Untrusted origin` unless `WEB_ORIGIN` is overridden for a preview origin, and standard version previews share production bindings unless isolated via Cloudflare Worker Previews.
 
 ## Verification and continuity
 
-- PASS: `pnpm check`, **138 tests**, including **30** crawler/config/guest cases. Focused HTTP/crawler origin-correction checks also passed **44/44**.
-- PASS: production/staging builds and dry runs; final production build/publish; targeted source/test Prettier; `git diff --check`. Existing third-party annotation/chunk-size warnings remain.
-- PASS: isolated actual local workerd/DO smoke for SPA/assets/API routing, retained headers, shared quota, HEAD, IP/browser behavior and health. Setup/results are ignored under `.context/crawler-cloudflare/`; lasting regressions are tracked in `tests/crawler-rate-limit.test.ts`. Temporary runtime stopped.
-- No full browser/native suite rerun locally for this gateway change. The GitHub PR workflow for commit `3aec7e4` passed its configured checks, including native/browser scenarios and deployment dry run. The push workflow for that same commit hit an existing responsive button-height assertion at `43.99993896484375px` versus `44px`; no UI source changed. Remote smoke does not certify signed-in behavior, load or quota effectiveness. Existing IMP-01/IMP-03 access-control issues and conditional IMP-02 remain open.
-- Fresh PR branch created without renaming the original workspace branch. The user subsequently authorized including the remaining Celld Worker-name change (`charoo-live` in `wrangler.jsonc`) and historical deployment-review documentation in this PR. No additional deployment is part of that commit/push request. Do not add `.context`, credentials or private content to Git.
-- Existing isolated staging resources/migrations/separate key remain; this recovery changed production only. Preserve its key backup. Cloudflare Builds automation configuration remains unverified; repository CI checks code but does not publish it.
+- PASS: `pnpm check` — `tsc --noEmit`, `tsc -p tsconfig.web.json --noEmit`, and **138/138** Vitest tests across 13 files (including updated `tests/crawler-rate-limit.test.ts`, `tests/ports.test.ts`, and `DB.batch` migration test in `tests/env.test.ts`).
+- PASS: `pnpm run check:deploy` — production Vite build + `wrangler deploy --dry-run` against `wrangler.jsonc`; `dist/_headers` includes `Strict-Transport-Security` and `upgrade-insecure-requests`.
+- PASS: `NODE_ENV=development pnpm build` — `dist/_headers` includes `Content-Security-Policy` and `X-Content-Type-Options: nosniff`, omitting HSTS and `upgrade-insecure-requests`.
+- PASS: isolated `wrangler dev --local` (`workerd`) smoke on fresh `--persist-to` state without pre-migration: auto-migrates all 5 D1 migrations via `DB.batch`, `/api/health` `200`, `/` SPA HTML `200` with CSP/`nosniff`, `/api/auth/guest` `201` (trusted origin) / `403` (foreign origin), crawler limit `429` on 3rd request; plus `wrangler d1 migrations apply DB --local` applying 0001–0005.
+- PASS: isolated `pnpm setup` (twice, idempotent), `pnpm dev:worker` reading file-based `WORKER_PORT`, and `pnpm admin:grant -- --local` smoke.
+- NOT RUN locally: `pnpm test:native` and `pnpm test:browser` (Chromium is not installed in this container; left for CI in `.github/workflows/check.yml`), and no remote Cloudflare deployment or remote D1 mutation was performed.
+- Existing open product/access findings `IMP-01`–`IMP-08` and `GAP-01` remain open.
 
 ## Next action
 
-Review/merge the crawler and production-origin change into `main`. Production is already recovered; merging alone does not require repeating the live repair. Recheck the actual deployed version and migration state before any future release. If disguised guest automation becomes a confirmed issue, evaluate a separately scoped human-verification layer.
+Run CI (or `pnpm test:native` locally with Chromium installed) and confirm Cloudflare Workers Builds Git deployment settings in the Dashboard (`pnpm run build` build command, `npx wrangler deploy` deploy command, `chat.charoo.live` attached under Domains & Routes, and Worker Secrets retained) before deploying.

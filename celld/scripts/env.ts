@@ -5,8 +5,17 @@ import { workerEnvironment } from "../env";
 
 export type EnvironmentSource = Record<string, string | undefined>;
 
+export function defaultDevVarsFile(
+  processEnvironment: EnvironmentSource = process.env,
+): string {
+  return (
+    processEnvironment.WRANGLER_DEV_VARS_FILE ||
+    (existsSync(".dev.vars") ? ".dev.vars" : ".env")
+  );
+}
+
 export function loadApplicationEnvironment(
-  envFile = ".env",
+  envFile = defaultDevVarsFile(),
   processEnvironment: EnvironmentSource = process.env,
 ): EnvironmentSource {
   const fileEnvironment = existsSync(envFile)

@@ -25,7 +25,7 @@ export const workerEnvironment = {
     "ADMIN_NO_AUTH",
   ] as const,
 };
-// Celld RPC returns plain values. Keep its structural client surface explicit;
+// Keep the structural Durable Object client surface explicit;
 // Cloudflare's promise-pipelining conditional types recurse through command payloads.
 interface ObjectBinding<T> {
   getByName(name: string): T;

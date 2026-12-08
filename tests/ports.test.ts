@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  devCelldPort,
   devWebPort,
+  devWorkerPort,
   nativeProviderPort,
   nativeRuntimePort,
   nativeVitePort,
@@ -13,16 +13,16 @@ describe("workspace development ports", () => {
   it("uses stable defaults outside Conductor and offsets inside a workspace", () => {
     expect([
       devWebPort({}),
-      devCelldPort({}),
+      devWorkerPort({}),
       nativeRuntimePort({}),
       nativeProviderPort({}),
       nativeVitePort({}),
-    ]).toEqual([5173, 9876, 9887, 8026, 5176]);
+    ]).toEqual([5173, 8787, 9887, 8026, 5176]);
 
     const environment = { CONDUCTOR_PORT: "55050" };
     expect([
       devWebPort(environment),
-      devCelldPort(environment),
+      devWorkerPort(environment),
       nativeRuntimePort(environment),
       nativeProviderPort(environment),
       nativeVitePort(environment),
@@ -33,14 +33,14 @@ describe("workspace development ports", () => {
     const environment = {
       CONDUCTOR_PORT: "55050",
       VITE_PORT: "56000",
-      CELLD_PORT: "56001",
+      WORKER_PORT: "56001",
       NATIVE_RUNTIME_PORT: "56002",
       NATIVE_PROVIDER_PORT: "56003",
       NATIVE_VITE_PORT: "56004",
     };
     expect([
       devWebPort(environment),
-      devCelldPort(environment),
+      devWorkerPort(environment),
       nativeRuntimePort(environment),
       nativeProviderPort(environment),
       nativeVitePort(environment),
@@ -50,13 +50,13 @@ describe("workspace development ports", () => {
         CONDUCTOR_PORT: "55050",
       }),
     ).toBe("http://localhost:55050");
-    expect(
-      workspaceWebOrigin("https://app.example.test/", environment),
-    ).toBe("https://app.example.test");
+    expect(workspaceWebOrigin("https://app.example.test/", environment)).toBe(
+      "https://app.example.test",
+    );
   });
 
   it("rejects allocations that exceed the TCP port range", () => {
-    expect(() => workspacePort(1, 9876, { CONDUCTOR_PORT: "65535" })).toThrow(
+    expect(() => workspacePort(1, 8787, { CONDUCTOR_PORT: "65535" })).toThrow(
       "CONDUCTOR_PORT leaves no port available at offset 1",
     );
   });

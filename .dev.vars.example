@@ -1,11 +1,13 @@
-# Required application settings. pnpm setup fills missing values and generates MESSAGE_KEY.
+# Required local development settings for wrangler dev. pnpm setup fills missing defaults and generates MESSAGE_KEY.
 NODE_ENV=development
 # The dev scripts rebase this loopback origin to the workspace's allocated Vite port.
 WEB_ORIGIN=http://127.0.0.1:5173
 # Optional separate staff dashboard origin. Keep WEB_ORIGIN for the chat UI.
 # ADMIN_ORIGIN=http://127.0.0.1:5179
-# Retain this key for the lifetime of the local Celld data.
+# Retain this key for the lifetime of the local Wrangler D1 data.
 MESSAGE_KEY=
+# Overrides wrangler.jsonc's CF-Connecting-IP in local development. Set only behind an ingress that strips and supplies it.
+TRUSTED_CLIENT_IP_HEADER=""
 
 # Local email sign-in: start Mailpit separately on port 8025.
 EMAIL_FROM="Charoo <hello@localhost>"
@@ -34,12 +36,9 @@ MAILPIT_URL=http://127.0.0.1:8025
 # AI_API_KEY=
 # AI_MODEL=
 
-# Set only when your ingress strips and writes this header itself.
-# TRUSTED_CLIENT_IP_HEADER=
-
 # Local admin tooling without staff sessions (behind Zero Trust / trusted
 # network only). Never enable in production.
 # ADMIN_NO_AUTH=true
 
 # D1, Durable Objects, R2 and Queues use wrangler.jsonc bindings.
-# Application PostgreSQL, Redis, S3 and SMTP connection secrets are unnecessary.
+# Production secrets belong in Cloudflare Dashboard Worker Secrets, not in git.

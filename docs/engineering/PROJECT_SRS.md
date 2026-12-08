@@ -51,7 +51,7 @@ These observations describe inspected source/configuration, not production execu
 | API | [Hono app](../../celld/http/app.ts), [boundary context](../../celld/http/context.ts) and [feature routes](../../celld/features); shapes in [shared contracts](../../packages/contracts/src/index.ts). REST performs commands/queries; authenticated sockets deliver updates and typing/ping. |
 | Ownership/data | [AppCoordinator](../../celld/durable-objects/app.ts), [Room](../../celld/durable-objects/room.ts), [Matcher](../../celld/durable-objects/matcher.ts), [hubs](../../celld/durable-objects/hubs.ts). D1 holds global records/projections; Room SQLite owns membership/history/outbox. See [authorities](../../SRS.md#backend-requirements-and-ownership). |
 | Background work | [Worker queue/scheduled handlers](../../celld/index.ts) retry effects and cleanup; alarms provide recovery. R2 holds private media; provider work occurs outside local transactions. |
-| Infrastructure | [Cloudflare production config](../../wrangler.cloudflare.jsonc), [Celld local/fleet config](../../wrangler.jsonc), [operational commands](../../README.md#cloudflare-deployment). Configuration does not prove live deployment or enabled providers. |
+| Infrastructure | [Cloudflare Worker config](../../wrangler.jsonc), [operational commands](../../README.md#cloudflare-deployment). Configuration does not prove live deployment or enabled providers. |
 
 ## Data, security and integration contracts
 
@@ -69,7 +69,7 @@ Security, privacy, recovery and evolution use BE-01–BE-07; responsive/accessib
 
 ## Verification, risks and maintenance
 
-Use the [SRS command matrix](../../SRS.md#validation-and-operation). Available tests include SQLite-backed Vitest suites, Playwright browser journeys, isolated Celld/provider/restart scenarios and visual comparisons. [CI](../../.github/workflows/check.yml) covers Celld-oriented checks; those results do not establish Cloudflare compatibility. This setup runs documentation/skill checks, not application certification.
+Use the [SRS command matrix](../../SRS.md#validation-and-operation). Available tests include SQLite-backed Vitest suites, Playwright browser journeys, isolated `wrangler dev` (`workerd`) runtime/provider/restart scenarios and visual comparisons. [CI](../../.github/workflows/check.yml) runs `pnpm check`, `pnpm run check:deploy`, and `pnpm test:native` against `wrangler.jsonc`. This index supplements the SRS rather than certifying production behavior.
 
 [IMPLEMENTATION_REVIEW.md](../IMPLEMENTATION_REVIEW.md) retains IMP-01–IMP-11 and GAP-01. This setup neither reruns their reproductions nor fixes them. Live providers/deployments, multi-node recovery, SLOs and full UI/authorization coverage remain unverified at this assessment level.
 

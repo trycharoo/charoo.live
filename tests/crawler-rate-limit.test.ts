@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
 import worker from "../celld/index";
 import { fixture } from "./runtime";
@@ -55,31 +55,33 @@ afterEach(() => {
 });
 
 describe("crawler request gateway", () => {
-  it("routes both Cloudflare targets through the gateway while retaining Celld asset-first routing", () => {
-    for (const file of [
-      "wrangler.cloudflare.jsonc",
-      "wrangler.staging.jsonc",
-    ]) {
-      const config = parse(
-        readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
-      );
-      expect(config.assets).toMatchObject({
-        binding: "ASSETS",
-        run_worker_first: true,
-        not_found_handling: "single-page-application",
-      });
-      expect(config.vars.TRUSTED_CLIENT_IP_HEADER).toBe("CF-Connecting-IP");
-      if (file === "wrangler.cloudflare.jsonc")
-        expect(config.vars.WEB_ORIGIN).toBe("https://chat.charoo.live");
-      const quota = Number(config.vars.CRAWLER_REQUESTS_PER_MINUTE);
-      expect(Number.isSafeInteger(quota)).toBe(true);
-      expect(quota).toBeGreaterThan(0);
-    }
-    const celld = parse(
+  it("routes Cloudflare production through the gateway and disables workers.dev", () => {
+    const config = parse(
       readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
     );
-    expect(celld.assets.run_worker_first).toEqual(["/api/*", "/health"]);
-    expect(celld.assets.binding).toBeUndefined();
+    expect(config.name).toBe("charoo-live");
+    expect(config.workers_dev).toBe(false);
+    expect(config.preview_urls).toBe(true);
+    expect(config.assets).toMatchObject({
+      binding: "ASSETS",
+      run_worker_first: true,
+      not_found_handling: "single-page-application",
+    });
+    expect(config.vars).toMatchObject({
+      NODE_ENV: "production",
+      WEB_ORIGIN: "https://chat.charoo.live",
+      TRUSTED_CLIENT_IP_HEADER: "CF-Connecting-IP",
+    });
+    const quota = Number(config.vars.CRAWLER_REQUESTS_PER_MINUTE);
+    expect(Number.isSafeInteger(quota)).toBe(true);
+    expect(quota).toBeGreaterThan(0);
+    expect(config.secrets).toBeUndefined();
+    expect(
+      existsSync(new URL("../wrangler.cloudflare.jsonc", import.meta.url)),
+    ).toBe(false);
+    expect(
+      existsSync(new URL("../wrangler.staging.jsonc", import.meta.url)),
+    ).toBe(false);
   });
 
   it("permits thirty requests and rejects the next before touching assets or the API", async () => {

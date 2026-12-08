@@ -19,7 +19,7 @@ Use [Engineering SRS Guardian](.agents/skills/engineering-srs-guardian/SKILL.md)
 
 ## Preserve the implementation contract
 
-- Production uses Cloudflare Workers and Durable Objects through `wrangler.cloudflare.jsonc`. Local Celld and optional fleet tooling use `wrangler.jsonc`; choose the command for the intended target.
+- Production, Cloudflare Preview deployments, and local `wrangler dev` (`workerd`) share the single root `wrangler.jsonc`; production deploys through Cloudflare Dashboard Git integration.
 - Keep Hono REST commands/queries and authenticated WebSocket updates. SSE and GraphQL are alternatives to evaluate for an actual requirement, not automatic replacements. See the SRS transport requirements and decisions.
 - Preserve authoritative ownership, permission checks, encryption, stable operation IDs, durable outboxes, and migration history. D1 query indexes do not grant room access.
 - Keep credentials in backend bindings. Never copy secret values, session cookies, CSRF tokens, or private user content into documentation, checkpoints, logs, or frontend assets.
@@ -41,4 +41,4 @@ On resume, inspect `pwd`, branch/HEAD, `git status`, relevant diffs, and needed 
 
 Use one feature/workspace when practical. Repository guidance follows Git history: new workspaces only inherit these files after they reach the workspace's starting branch or are explicitly copied. `.context/` is gitignored and does not transfer automatically. Promote lasting requirements and decisions into the tracked documents; transfer an unfinished task's sanitized checkpoint explicitly when needed.
 
-Before finishing, check the affected SRS requirements, run verification appropriate to the change, and report what passed, failed, or was not run. Documentation-only changes need documentation checks, not a production deployment. Use the command matrix in the SRS; successful Celld tests do not by themselves prove Cloudflare runtime compatibility.
+Before finishing, check the affected SRS requirements, run verification appropriate to the change, and report what passed, failed, or was not run. Documentation-only changes need documentation checks, not a production deployment. Use the command matrix in the SRS; SQLite adapter tests alone do not prove `workerd`/Cloudflare runtime compatibility.

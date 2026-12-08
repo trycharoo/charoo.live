@@ -9,8 +9,16 @@ import {
 } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "jsonc-parser";
-import { celldBinary, nativeEnvironment } from "./cli";
 import { nativeProviderPort, nativeRuntimePort, nativeVitePort } from "./ports";
+
+function localBinEnvironment() {
+  return {
+    ...process.env,
+    PATH: `${resolve("node_modules/.bin")}:${process.env.PATH || ""}`,
+    WRANGLER_SEND_METRICS: "false",
+  };
+}
+
 mkdirSync(".context", { recursive: true });
 const directory = mkdtempSync(resolve(".context/native-"));
 const runtimePort = nativeRuntimePort();
@@ -20,6 +28,7 @@ const runtimeOrigin = `http://127.0.0.1:${runtimePort}`;
 const providerOrigin = `http://127.0.0.1:${providerPort}`;
 const frontendOrigin = `http://127.0.0.1:${frontendPort}`;
 const config = parse(readFileSync("wrangler.jsonc", "utf8"));
+delete config.account_id;
 config.main = "./tests/native/worker.ts";
 config.assets.directory = "./dist";
 config.d1_databases[0].migrations_dir = "celld/migrations";
@@ -44,7 +53,10 @@ config.vars = {
 writeFileSync(`${directory}/wrangler.jsonc`, JSON.stringify(config));
 const build = spawnSync("vite", ["build"], {
   stdio: "inherit",
-  env: nativeEnvironment(),
+  env: {
+    ...localBinEnvironment(),
+    NODE_ENV: "development",
+  },
 });
 if (build.status !== 0) throw new Error("Frontend build failed");
 for (const folder of ["celld", "packages", "dist"])
@@ -55,28 +67,51 @@ symlinkSync(resolve("node_modules"), `${directory}/node_modules`, "dir");
 const providers = spawn("tsx", ["tests/native/providers.ts"], {
   stdio: "inherit",
   env: {
-    ...nativeEnvironment(),
+    ...localBinEnvironment(),
     NATIVE_PROVIDER_PORT: String(providerPort),
   },
 });
-let runtime = spawn(
-  celldBinary(),
-  ["dev", directory, "--port", String(runtimePort), "--no-watch"],
-  { stdio: "inherit", env: nativeEnvironment() },
-);
+
+function startRuntime() {
+  return spawn(
+    "wrangler",
+    [
+      "dev",
+      "--config",
+      `${directory}/wrangler.jsonc`,
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(runtimePort),
+      "--inspector-port",
+      "0",
+      "--persist-to",
+      `${directory}/.wrangler/state`,
+      "--local",
+      "--show-interactive-dev-session=false",
+    ],
+    { stdio: "inherit", env: localBinEnvironment() },
+  );
+}
+
+let runtime = startRuntime();
 let frontend: ReturnType<typeof spawn> | undefined;
-async function restart() {
+
+async function stopRuntime() {
+  if (runtime.exitCode !== null) return;
   await new Promise<void>((done) => {
     runtime.once("exit", () => done());
     runtime.kill("SIGINT");
   });
-  runtime = spawn(
-    celldBinary(),
-    ["dev", directory, "--port", String(runtimePort), "--no-watch"],
-    { stdio: "inherit", env: nativeEnvironment() },
-  );
+}
+
+async function restart(beforeStart?: () => void) {
+  await stopRuntime();
+  beforeStart?.();
+  runtime = startRuntime();
   await ready();
 }
+
 async function ready() {
   const deadline = Date.now() + 45000;
   while (Date.now() < deadline) {
@@ -89,6 +124,7 @@ async function ready() {
   }
   throw new Error("Native runtime did not start");
 }
+
 async function tests(
   args: string[],
   configFile = "playwright.native.config.ts",
@@ -96,19 +132,20 @@ async function tests(
   const child = spawn("playwright", ["test", "--config", configFile, ...args], {
     stdio: "inherit",
     env: {
-      ...nativeEnvironment(),
+      ...localBinEnvironment(),
       BROWSER_BASE_URL: config.vars.WEB_ORIGIN,
       NATIVE_PROVIDER_ORIGIN: providerOrigin,
     },
   });
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<number>((resolveExit, reject) => {
     child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 1));
+    child.on("exit", (code) => resolveExit(code ?? 1));
   });
 }
+
 const stop = () => {
   frontend?.kill("SIGINT");
-  runtime.kill("SIGINT");
+  if (runtime.exitCode === null) runtime.kill("SIGINT");
   providers.kill("SIGINT");
 };
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);
@@ -122,17 +159,18 @@ try {
     if (!process.exitCode)
       process.exitCode = await tests([], "playwright.config.ts");
     if (!process.exitCode) {
-      config.vars.WEB_ORIGIN = frontendOrigin;
-      writeFileSync(`${directory}/wrangler.jsonc`, JSON.stringify(config));
-      await restart();
+      await restart(() => {
+        config.vars.WEB_ORIGIN = frontendOrigin;
+        writeFileSync(`${directory}/wrangler.jsonc`, JSON.stringify(config));
+      });
       frontend = spawn(
         "vite",
         ["--host", "127.0.0.1", "--port", String(frontendPort), "--strictPort"],
         {
           stdio: "inherit",
           env: {
-            ...nativeEnvironment(),
-            CELLD_API_TARGET: runtimeOrigin,
+            ...localBinEnvironment(),
+            WORKER_API_TARGET: runtimeOrigin,
             WEB_ORIGIN: frontendOrigin,
           },
         },
