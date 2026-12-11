@@ -2,8 +2,8 @@
 NODE_ENV=development
 # The dev scripts rebase this loopback origin to the workspace's allocated Vite port.
 WEB_ORIGIN=http://127.0.0.1:5173
-# Optional separate staff dashboard origin. Keep WEB_ORIGIN for the chat UI.
-# ADMIN_ORIGIN=http://127.0.0.1:5179
+# Optional comma-separated extra browser origins (e.g. a companion app on another subdomain or port).
+# CORS_ORIGIN=http://127.0.0.1:5179
 # Retain this key for the lifetime of the local Wrangler D1 data.
 MESSAGE_KEY=
 # Overrides wrangler.jsonc's CF-Connecting-IP in local development. Set only behind an ingress that strips and supplies it.

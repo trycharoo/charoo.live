@@ -1,9 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
-import { parse } from "dotenv";
 import { parse as parseJsonc } from "jsonc-parser";
+import { loadApplicationEnvironment } from "./celld/scripts/env";
 import { rewriteSameOriginDevOrigin } from "./vite-origin";
 import {
   devWebPort,
@@ -17,19 +17,13 @@ export default defineConfig(({ command }) => {
     const wranglerVars =
       parseJsonc(readFileSync("wrangler.jsonc", "utf8")).vars ?? {};
     environment = {
+      ...process.env,
       NODE_ENV: wranglerVars.NODE_ENV,
       WEB_ORIGIN: wranglerVars.WEB_ORIGIN,
       LIVEKIT_URL: wranglerVars.LIVEKIT_URL,
-      ...process.env,
     };
   } else {
-    const devVarsFile =
-      process.env.WRANGLER_DEV_VARS_FILE ||
-      (existsSync(".dev.vars") ? ".dev.vars" : ".env");
-    environment = {
-      ...(existsSync(devVarsFile) ? parse(readFileSync(devVarsFile)) : {}),
-      ...process.env,
-    };
+    environment = loadApplicationEnvironment();
   }
 
   const webPort = devWebPort(environment);
@@ -42,6 +36,9 @@ export default defineConfig(({ command }) => {
         new URL(environment.LIVEKIT_URL.replace(/^ws/, "http")).origin,
       ]
     : [];
+  const httpsHeaders =
+    environment.NODE_ENV === "production" &&
+    process.env.LOCAL_DEV_HEADERS !== "1";
   const policy = [
     `default-src 'self'`,
     `script-src 'self'`,
@@ -54,9 +51,7 @@ export default defineConfig(({ command }) => {
     `base-uri 'self'`,
     `form-action 'self'`,
     `frame-ancestors 'self'`,
-    ...(environment.NODE_ENV === "production"
-      ? ["upgrade-insecure-requests"]
-      : []),
+    ...(httpsHeaders ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
 
   const normalizeProxyOrigin = (
@@ -87,7 +82,7 @@ export default defineConfig(({ command }) => {
           this.emitFile({
             type: "asset",
             fileName: "_headers",
-            source: `/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: SAMEORIGIN\n  Referrer-Policy: same-origin\n  Content-Security-Policy: ${policy}\n${environment.NODE_ENV === "production" ? "  Strict-Transport-Security: max-age=31536000; includeSubDomains\n" : ""}/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/sw.js\n  Cache-Control: no-cache\n`,
+            source: `/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: SAMEORIGIN\n  Referrer-Policy: same-origin\n  Content-Security-Policy: ${policy}\n${httpsHeaders ? "  Strict-Transport-Security: max-age=31536000; includeSubDomains\n" : ""}/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/sw.js\n  Cache-Control: no-cache\n`,
           });
         },
       },

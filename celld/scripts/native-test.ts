@@ -55,7 +55,7 @@ const build = spawnSync("vite", ["build"], {
   stdio: "inherit",
   env: {
     ...localBinEnvironment(),
-    NODE_ENV: "development",
+    LOCAL_DEV_HEADERS: "1",
   },
 });
 if (build.status !== 0) throw new Error("Frontend build failed");

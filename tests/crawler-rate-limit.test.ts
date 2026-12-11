@@ -55,13 +55,13 @@ afterEach(() => {
 });
 
 describe("crawler request gateway", () => {
-  it("routes Cloudflare production through the gateway and disables workers.dev", () => {
+  it("routes Cloudflare production through the gateway and prepares isolated previews", () => {
     const config = parse(
       readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
     );
     expect(config.name).toBe("charoo-live");
     expect(config.workers_dev).toBe(false);
-    expect(config.preview_urls).toBe(true);
+    expect(config.preview_urls).toBe(false);
     expect(config.assets).toMatchObject({
       binding: "ASSETS",
       run_worker_first: true,
@@ -72,10 +72,42 @@ describe("crawler request gateway", () => {
       WEB_ORIGIN: "https://chat.charoo.live",
       TRUSTED_CLIENT_IP_HEADER: "CF-Connecting-IP",
     });
+    expect(Object.keys(config.vars).sort()).toEqual([
+      "CRAWLER_REQUESTS_PER_MINUTE",
+      "NODE_ENV",
+      "TRUSTED_CLIENT_IP_HEADER",
+      "WEB_ORIGIN",
+    ]);
     const quota = Number(config.vars.CRAWLER_REQUESTS_PER_MINUTE);
     expect(Number.isSafeInteger(quota)).toBe(true);
     expect(quota).toBeGreaterThan(0);
     expect(config.secrets).toBeUndefined();
+    expect(config.previews.durable_objects.bindings).toEqual(
+      config.durable_objects.bindings,
+    );
+    expect(config.previews.d1_databases[0].binding).toBe("DB");
+    expect(config.previews.d1_databases[0].database_id).not.toBe(
+      config.d1_databases[0].database_id,
+    );
+    expect(config.previews.r2_buckets[0].binding).toBe("MEDIA");
+    expect(config.previews.r2_buckets[0].bucket_name).not.toBe(
+      config.r2_buckets[0].bucket_name,
+    );
+    expect(config.previews.queues.producers[0].binding).toBe("JOBS");
+    expect(config.previews.queues.producers[0].queue).not.toBe(
+      config.queues.producers[0].queue,
+    );
+    expect(config.previews.vars).toMatchObject({
+      NODE_ENV: "production",
+      WEB_ORIGIN: "https://chat.charoo.live",
+      TRUSTED_CLIENT_IP_HEADER: "CF-Connecting-IP",
+    });
+    expect(Object.keys(config.previews.vars).sort()).toEqual([
+      "CRAWLER_REQUESTS_PER_MINUTE",
+      "NODE_ENV",
+      "TRUSTED_CLIENT_IP_HEADER",
+      "WEB_ORIGIN",
+    ]);
     expect(
       existsSync(new URL("../wrangler.cloudflare.jsonc", import.meta.url)),
     ).toBe(false);

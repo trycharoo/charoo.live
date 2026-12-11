@@ -6,6 +6,14 @@ import profilePictures from "../migrations/0005_profile_pictures.sql";
 import type { Env } from "../env";
 import { defaultSettings } from "@charoo/contracts";
 import { first, run } from "./data";
+export function splitSqlStatements(sql: string): string[] {
+  return sql
+    .replace(/--.*$/gm, "")
+    .split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+}
+
 export async function ensureSchema(env: Env) {
   const migrations = [
     ["0001_charoo.sql", schema],
@@ -37,10 +45,7 @@ export async function ensureSchema(env: Env) {
       if (
         !(await first(env, "SELECT 1 FROM d1_migrations WHERE name=?", [name]))
       ) {
-        const statements = sql
-          .split(";")
-          .map((statement) => statement.trim())
-          .filter(Boolean);
+        const statements = splitSqlStatements(sql);
         await env.DB.batch([
           ...statements.map((statement) => env.DB.prepare(statement)),
           env.DB.prepare("INSERT INTO d1_migrations(name) VALUES(?)").bind(

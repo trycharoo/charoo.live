@@ -20,12 +20,46 @@ import { unwrap, requireThat } from "../../shared/errors";
 import {
   actor,
   body,
+  requestPublicOrigin,
   uuid,
   userRate,
   socketRequest,
   type HttpEnv,
   type HttpContext,
 } from "../../http/context";
+
+function rewriteShareUrl(
+  record: unknown,
+  configuredPrefix: string,
+  publicPrefix: string,
+): unknown {
+  if (
+    !record ||
+    typeof record !== "object" ||
+    !("shareUrl" in record) ||
+    typeof record.shareUrl !== "string" ||
+    !record.shareUrl.startsWith(configuredPrefix)
+  ) {
+    return record;
+  }
+  return {
+    ...record,
+    shareUrl: `${publicPrefix}${record.shareUrl.slice(configuredPrefix.length)}`,
+  };
+}
+
+function withPublicShareUrl<T>(c: HttpContext, value: T): T {
+  const publicOrigin = requestPublicOrigin(c.env, c.req.url);
+  if (publicOrigin === c.env.WEB_ORIGIN) return value;
+  const configuredPrefix = `${c.env.WEB_ORIGIN}/`;
+  const publicPrefix = `${publicOrigin}/`;
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      rewriteShareUrl(item, configuredPrefix, publicPrefix),
+    ) as T;
+  }
+  return rewriteShareUrl(value, configuredPrefix, publicPrefix) as T;
+}
 
 export function roomRoutes(app: Hono<HttpEnv>) {
   app.post("/api/match", async (c) =>
@@ -90,18 +124,21 @@ export function roomRoutes(app: Hono<HttpEnv>) {
       if (value.ok) rooms.push(value.value);
       else if (value.status >= 500) unwrap(value);
     }
-    return c.json(rooms);
+    return c.json(withPublicShareUrl(c, rooms));
   });
   app.post("/api/rooms", body(roomSchema), async (c) => {
     await userRate(c, "room-create", 10, 3600, "Room creation limit reached");
     if (c.get("input").type === "AVAILABLE_TONIGHT")
       await eligible(c.env, c.get("user"));
     return c.json(
-      unwrap(
-        await coordinator(c.env).command(
-          actor(c),
-          "room.create",
-          c.get("input"),
+      withPublicShareUrl(
+        c,
+        unwrap(
+          await coordinator(c.env).command(
+            actor(c),
+            "room.create",
+            c.get("input"),
+          ),
         ),
       ),
       201,
@@ -119,10 +156,13 @@ export function roomRoutes(app: Hono<HttpEnv>) {
         );
       requireThat(r, 404, "Room unavailable");
       return c.json(
-        unwrap(
-          await roomStub(c.env, r.room_id).command(actor(c), "join", {
-            tokenHash,
-          }),
+        withPublicShareUrl(
+          c,
+          unwrap(
+            await roomStub(c.env, r.room_id).command(actor(c), "join", {
+              tokenHash,
+            }),
+          ),
         ),
       );
     },
@@ -136,7 +176,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
       .command(actor(c), kind, input)
       .then(unwrap);
   app.get("/api/rooms/:roomId", async (c) =>
-    c.json(await command(c, "snapshot")),
+    c.json(withPublicShareUrl(c, await command(c, "snapshot"))),
   );
   app.post(
     "/api/rooms/:roomId/picture-sharing",
@@ -158,7 +198,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
     roomStub(c.env, uuid(c.req.param("roomId"))).fetch(socketRequest(c)),
   );
   app.post("/api/rooms/:roomId/join", async (c) => {
-    const result = await command(c, "join");
+    const result = withPublicShareUrl(c, await command(c, "join"));
     if (result && typeof result === "object" && "pending" in result)
       return c.json(result, 202);
     return c.json(result ?? {});
@@ -190,7 +230,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
     return c.body(null, 204);
   });
   app.post("/api/rooms/:roomId/invite", async (c) =>
-    c.json(await command(c, "invite")),
+    c.json(withPublicShareUrl(c, await command(c, "invite"))),
   );
   app.post("/api/rooms/:roomId/messages", body(messageSchema), async (c) => {
     return c.json(await command(c, "message"), 201);

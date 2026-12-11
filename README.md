@@ -52,7 +52,7 @@ Appearance is available from the top bar's palette button and the main sidebar, 
 
 Wrangler preserves local durable state under `.wrangler/state`. Development automatically initializes the same SQL migrations used in production via `DB.batch` and records them in `d1_migrations`, or you can apply them explicitly with `pnpm run db:migrate:local`. Application rooms use `charoo:<uuid>` and SQLite tables beginning with `charoo_`.
 
-`pnpm dev:worker` builds the frontend with `NODE_ENV=development` if `dist/` is absent. To test a local production-built bundle directly through `wrangler dev`, set `WEB_ORIGIN` in `.dev.vars` to the `wrangler dev` origin, run `NODE_ENV=development pnpm build`, start `pnpm dev:worker`, and open the Worker port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
+`pnpm dev:worker` rebuilds the frontend with `LOCAL_DEV_HEADERS=1` if `dist/` is missing or carries production HSTS headers. To test a production-bundled frontend directly through `wrangler dev`, set `WEB_ORIGIN` in `.dev.vars` to the `wrangler dev` origin, run `LOCAL_DEV_HEADERS=1 pnpm build`, start `pnpm dev:worker`, and open the Worker port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
 
 ## Commands
 
@@ -78,12 +78,7 @@ Wrangler preserves local durable state under `.wrangler/state`. Development auto
 
 `ADMIN_NO_AUTH=true` enables admin tools without a staff session in development only. Keep the API on a trusted network; this mode bypasses browser origin checks for admin endpoints, while signed-in sessions still require CSRF tokens. Production always requires staff authentication.
 
-For a separate staff dashboard, set `ADMIN_ORIGIN=http://127.0.0.1:5179` alongside
-the chat UI's `WEB_ORIGIN`. Both configured origins are trusted; staff roles and
-CSRF checks still apply. Email links requested from the admin origin return to
-that dashboard. Staff email/Google sign-ins and sign-outs are audited, and settings
-updates record the changed values before and after saving. Authentication tokens
-and CSRF values are excluded from audit metadata.
+To trust additional browser origins alongside `WEB_ORIGIN` (such as a companion app on another subdomain or port), set `CORS_ORIGIN` to a comma-separated list of HTTP(S) origins (for example `CORS_ORIGIN=http://127.0.0.1:5179`). HTTPS requests hitting a Cloudflare Preview URL also pass same-origin checks automatically, and room invites, email sign-in links, and scanner callbacks follow that preview origin (Google OAuth still uses `WEB_ORIGIN`). Staff roles and CSRF checks still apply; staff email/Google sign-ins and sign-outs are audited, and settings updates record the changed values before and after saving. Authentication tokens and CSRF values are excluded from audit metadata.
 
 `.dev.vars.example` documents all supported local variables and leaves optional provider groups commented out. Uncomment and fill a complete group when enabling Google, Resend, scanning, video or AI.
 
@@ -100,7 +95,7 @@ When carrying an environment file over from an earlier setup, remove obsolete se
 | `WORKER_PORT`                                                                              | Optional `wrangler dev` port override; defaults to `CONDUCTOR_PORT + 1` or 8787              |
 | `TRUST_PROXY_CIDRS`                                                                        | `TRUSTED_CLIENT_IP_HEADER`, set only behind ingress that strips and supplies that header     |
 
-`selectWorkerEnvironment` ignores variables outside the allowlist when validating local configuration. Remove obsolete credentials from local `.dev.vars` files as well.
+`wrangler dev` loads all keys from `.dev.vars` directly into the Worker environment, so keep unrelated credentials out of `.dev.vars`. `pnpm dev:worker` validates required values, origins, and provider groups via `selectWorkerEnvironment` and warns if unexpected keys are present.
 
 ### Crawler rate limits
 
@@ -162,9 +157,18 @@ The assistant sends a bounded style prompt without conversation history. LiveKit
 - **Worker & custom domain:** Deploys `charoo-live` with its Durable Objects, `charoo-d1-db` D1 database, `charoo-media` R2 bucket, and `charoo-jobs` queues. `"workers_dev": false` keeps the `*.workers.dev` hostname disabled so traffic uses the custom domain **https://chat.charoo.live** attached in Cloudflare Dashboard **Domains & Routes** (`vars.WEB_ORIGIN` must match it exactly).
 - **Dashboard Git deployment (Workers Builds):** Connect the repository in the Cloudflare Dashboard with build command `pnpm run build` and deploy command `npx wrangler deploy`. `pnpm build` reads public production settings from `wrangler.jsonc` for generated security headers (including `Strict-Transport-Security`, `upgrade-insecure-requests`, and LiveKit origins when configured).
 - **Secrets:** Manage `MESSAGE_KEY` (a base64-encoded 32-byte random key) and provider secrets (`GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `MEDIA_SCANNER_TOKEN`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AI_API_KEY`) as Worker Secrets in the Cloudflare Dashboard — never in `wrangler.jsonc` `vars` or frontend `VITE_*` variables. Preserve `MESSAGE_KEY` across deployments: replacing it prevents existing messages and invitations from being decrypted. Nonsecret settings (`GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `LIVEKIT_URL`, `AI_BASE_URL`, `AI_MODEL`, `MEDIA_SCANNER_URL`) go in `wrangler.jsonc` under `vars`.
-- **Preview deployments (`preview_urls: true`):** Preview URLs are enabled for Dashboard branch/PR previews, with two important caveats:
-  1. `WEB_ORIGIN` in `wrangler.jsonc` is `https://chat.charoo.live`, so browser writes (`POST`/`PUT`/`PATCH`/`DELETE`) and WebSockets on a generated `*.workers.dev` preview URL return `403 Untrusted origin` unless `WEB_ORIGIN` is overridden for a stable preview hostname.
-  2. Standard version preview URLs share the production D1, R2, Queues, and Durable Object bindings declared at the top level of `wrangler.jsonc`. If testing destructive schema or data changes in previews, configure isolated Cloudflare Worker Previews (`previews` / Dashboard preview overrides) first.
+- **Preview deployments (prepared under `previews`, currently `"preview_urls": false`):** `wrangler.jsonc` keeps `"preview_urls": false` while isolating preview bindings under `previews` (including `"<REPLACE_ME>"` for `previews.d1_databases[0].database_id`). Dynamic per-PR HTTPS preview URLs work via same-origin trust (`Origin === request URL origin`), so no wildcard origin suffix variable is required. To activate isolated Cloudflare Previews:
+  1. Provision the preview resources and apply D1 migrations:
+
+     ```sh
+     pnpm exec wrangler d1 create charoo-d1-preview
+     pnpm exec wrangler r2 bucket create charoo-media-preview
+     pnpm exec wrangler queues create charoo-jobs-preview
+     ```
+
+  2. Replace `"<REPLACE_ME>"` in `previews.d1_databases[0].database_id` in `wrangler.jsonc` with the new preview D1 UUID and apply migrations (`pnpm exec wrangler d1 migrations apply DB --remote` against the preview database).
+  3. Set preview Worker Secrets (at least `MESSAGE_KEY`) in the Cloudflare Dashboard.
+  4. Flip `"preview_urls": true` in `wrangler.jsonc` (requests over HTTPS to each PR preview URL are trusted same-origin automatically).
 - **Database migrations before release:** The deploy step publishes Worker code and assets; it does not apply D1 migrations, and the backend intentionally returns `503` when required migrations are missing. Before releasing schema changes, check pending migrations and apply them to production D1:
 
   ```sh

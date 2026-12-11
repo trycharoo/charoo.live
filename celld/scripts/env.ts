@@ -1,7 +1,29 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parse as parseDotEnv } from "dotenv";
 
-import { workerEnvironment } from "../env";
+export const workerEnvironment = {
+  required: ["WEB_ORIGIN", "MESSAGE_KEY"] as const,
+  optional: [
+    "NODE_ENV",
+    "CORS_ORIGIN",
+    "EMAIL_FROM",
+    "RESEND_API_KEY",
+    "MAILPIT_URL",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "MEDIA_SCANNER_URL",
+    "MEDIA_SCANNER_TOKEN",
+    "LIVEKIT_URL",
+    "LIVEKIT_API_KEY",
+    "LIVEKIT_API_SECRET",
+    "AI_BASE_URL",
+    "AI_API_KEY",
+    "AI_MODEL",
+    "TRUSTED_CLIENT_IP_HEADER",
+    "CRAWLER_REQUESTS_PER_MINUTE",
+    "ADMIN_NO_AUTH",
+  ] as const,
+};
 
 export type EnvironmentSource = Record<string, string | undefined>;
 
@@ -59,18 +81,21 @@ export function selectWorkerEnvironment(
     );
   }
 
-  for (const name of ["WEB_ORIGIN", "ADMIN_ORIGIN"] as const) {
-    if (!selected[name]) continue;
-    const origin = new URL(selected[name]);
-    if (
-      origin.origin !== selected[name] ||
-      !["http:", "https:"].includes(origin.protocol)
-    )
-      throw new Error(
-        `${name} must be an HTTP origin without a trailing slash`,
+  const webOrigin = parseHttpOrigin(
+    selected.WEB_ORIGIN,
+    "WEB_ORIGIN must be an HTTP origin without a trailing slash",
+  );
+  if (selected.NODE_ENV === "production" && webOrigin.protocol !== "https:")
+    throw new Error("Production WEB_ORIGIN must use HTTPS");
+  if (selected.CORS_ORIGIN) {
+    for (const raw of selected.CORS_ORIGIN.split(",")) {
+      const origin = parseHttpOrigin(
+        raw.trim(),
+        "CORS_ORIGIN must be a comma-separated list of HTTP origins without trailing slashes",
       );
-    if (selected.NODE_ENV === "production" && origin.protocol !== "https:")
-      throw new Error(`Production ${name} must use HTTPS`);
+      if (selected.NODE_ENV === "production" && origin.protocol !== "https:")
+        throw new Error("Production CORS_ORIGIN must use HTTPS");
+    }
   }
   if (
     !/^[A-Za-z0-9+/]{43}=$/.test(selected.MESSAGE_KEY!) ||
@@ -98,21 +123,38 @@ export function selectWorkerEnvironment(
   return selected;
 }
 
-export function serializeDevVars(environment: Record<string, string>): string {
-  const entries = Object.entries(environment).sort(([left], [right]) =>
-    left.localeCompare(right),
+function parseHttpOrigin(value: string, message: string): URL {
+  if (!value) throw new Error(message);
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(message);
+  }
+  if (
+    parsed.origin !== value ||
+    !["http:", "https:"].includes(parsed.protocol)
+  ) {
+    throw new Error(message);
+  }
+  return parsed;
+}
+
+const localToolingKeys = new Set([
+  "WORKER_PORT",
+  "VITE_PORT",
+  "CONDUCTOR_PORT",
+  "WORKER_API_TARGET",
+]);
+const allowedWorkerKeys = new Set<string>([
+  ...workerEnvironment.required,
+  ...workerEnvironment.optional,
+]);
+
+export function extraDevVarsKeys(envFile: string): string[] {
+  if (!existsSync(envFile)) return [];
+  const parsed = parseDotEnv(readFileSync(envFile));
+  return Object.keys(parsed).filter(
+    (key) => !allowedWorkerKeys.has(key) && !localToolingKeys.has(key),
   );
-
-  return entries
-    .map(([name, value]) => {
-      if (/[\r\n]/u.test(value)) {
-        throw new Error(
-          `Worker environment variable ${name} contains a newline and cannot be represented in .dev.vars`,
-        );
-      }
-
-      return `${name}=${JSON.stringify(value)}`;
-    })
-    .join("\n")
-    .concat(entries.length > 0 ? "\n" : "");
 }

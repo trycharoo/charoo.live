@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../celld/env";
-import {
-  selectWorkerEnvironment,
-  serializeDevVars,
-} from "../celld/scripts/env";
-import { ensureSchema } from "../celld/shared/migrations";
+import { selectWorkerEnvironment } from "../celld/scripts/env";
+import { ensureSchema, splitSqlStatements } from "../celld/shared/migrations";
 import { TestD1 } from "./runtime";
 const required = {
   WEB_ORIGIN: "https://charoo.example",
@@ -71,35 +68,51 @@ describe("Worker environment", () => {
       }),
     ).toThrow();
   });
-  it("quotes values and rejects newlines", () => {
-    expect(serializeDevVars({ EMAIL_FROM: 'Charoo \"Friends\"' })).toBe(
-      'EMAIL_FROM="Charoo \\"Friends\\""\n',
-    );
-    expect(() => serializeDevVars({ MESSAGE_KEY: "a\nb" })).toThrow();
+  it("strips SQL line comments when splitting development migrations", () => {
+    expect(
+      splitSqlStatements(
+        "-- leading comment\nCREATE TABLE a(id TEXT); -- inline\nCREATE TABLE b(id TEXT);\n-- trailing comment\n",
+      ),
+    ).toEqual(["CREATE TABLE a(id TEXT)", "CREATE TABLE b(id TEXT)"]);
   });
-  it("validates and exposes the separate admin origin", () => {
+  it("validates comma-delimited CORS_ORIGIN values", () => {
     expect(
       selectWorkerEnvironment({
         ...required,
-        ADMIN_ORIGIN: "https://admin.example",
+        CORS_ORIGIN: "https://a.example",
       }),
-    ).toMatchObject({ ADMIN_ORIGIN: "https://admin.example" });
-    for (const ADMIN_ORIGIN of [
-      "https://admin.example/",
-      "https://admin.example/path",
-      "https://admin.example?token=x",
-      "ftp://admin.example",
+    ).toMatchObject({ CORS_ORIGIN: "https://a.example" });
+    expect(
+      selectWorkerEnvironment({
+        ...required,
+        CORS_ORIGIN: "https://a.example, http://127.0.0.1:5179",
+      }),
+    ).toMatchObject({
+      CORS_ORIGIN: "https://a.example, http://127.0.0.1:5179",
+    });
+    for (const CORS_ORIGIN of [
+      "*",
+      "   ",
+      "https://a.example,",
+      ",https://a.example",
+      "https://a.example,,https://b.example",
+      "https://a.example/",
+      "https://a.example/path",
+      "https://a.example?token=x",
+      "ftp://a.example",
     ]) {
       expect(() =>
-        selectWorkerEnvironment({ ...required, ADMIN_ORIGIN }),
-      ).toThrow();
+        selectWorkerEnvironment({ ...required, CORS_ORIGIN }),
+      ).toThrow(
+        "CORS_ORIGIN must be a comma-separated list of HTTP origins without trailing slashes",
+      );
     }
     expect(() =>
       selectWorkerEnvironment({
         ...required,
         NODE_ENV: "production",
-        ADMIN_ORIGIN: "http://127.0.0.1:5179",
+        CORS_ORIGIN: "https://a.example, http://127.0.0.1:5179",
       }),
-    ).toThrow("Production ADMIN_ORIGIN must use HTTPS");
+    ).toThrow("Production CORS_ORIGIN must use HTTPS");
   });
 });

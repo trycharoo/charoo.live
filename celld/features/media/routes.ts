@@ -7,6 +7,7 @@ import { HttpError, requireThat, unwrap } from "../../shared/errors";
 import {
   actor,
   body,
+  requestPublicOrigin,
   uuid,
   type HttpContext,
   type HttpEnv,
@@ -86,7 +87,7 @@ async function scanUrl(
     .sign(await capabilityKey(c.env.MESSAGE_KEY));
   const url = new URL(
     `/api/media/${attachment.id}/scan/${attachment.scanAttempt}/${operation === "read" ? "input" : "output"}`,
-    c.env.WEB_ORIGIN,
+    requestPublicOrigin(c.env, c.req.url),
   );
   url.searchParams.set("token", jwt);
   return url.toString();
