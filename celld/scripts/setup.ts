@@ -9,13 +9,9 @@ const defaults = {
   NODE_ENV: "development",
   WEB_ORIGIN: "http://127.0.0.1:5173",
   MESSAGE_KEY: Buffer.from(randomBytes(32)).toString("base64"),
-  TRUSTED_CLIENT_IP_HEADER: "",
-  EMAIL_FROM: "Charoo <hello@localhost>",
   MAILPIT_URL: "http://127.0.0.1:8025",
 };
-const missing = Object.entries(defaults).filter(([name, value]) =>
-  value === "" ? !(name in values) : !values[name],
-);
+const missing = Object.entries(defaults).filter(([name]) => !values[name]);
 if (missing.length)
   writeFileSync(
     filename,

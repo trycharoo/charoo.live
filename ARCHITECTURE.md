@@ -59,7 +59,7 @@ This section describes the shared application structure and its Cloudflare Worke
 5. **Use Durable Object `fetch()` when HTTP semantics are actually useful.** WebSocket upgrades are the main example.
 6. **Keep domain logic independent of transport.** Hono routes, queue consumers, workflows, and Durable Objects should be able to call shared feature code rather than embedding business logic in transport handlers.
 7. **Keep configuration consolidated.** Root `wrangler.jsonc` owns production, Preview URLs, and local `wrangler dev`.
-8. **Use explicit repository commands.** `pnpm dev:worker` runs local `wrangler dev`; `pnpm run check:deploy` builds and dry-runs `wrangler.jsonc`; Cloudflare Dashboard Git deployment publishes production and previews.
+8. **Use explicit repository commands.** `pnpm dev` launches local `wrangler dev` + Vite together (`pnpm dev:worker` / `pnpm dev:web` run either separately); `pnpm run check:deploy` builds and dry-runs `wrangler.jsonc`; Cloudflare Dashboard Git deployment publishes production (`npx wrangler deploy`) and previews (`npx wrangler preview`).
 9. **Keep Worker runtime variables separate from build/CI credentials.**
 10. **Add complexity only after a concrete requirement appears.**
 
@@ -477,7 +477,7 @@ Local script validation resolves:
 ```text
 process environment
         ↓ overrides
-.dev.vars (or .env fallback)
+.dev.vars (or WRANGLER_DEV_VARS_FILE)
 ```
 
 This means CI or local tooling can override individual settings via process environment variables without modifying `.dev.vars`.
@@ -486,7 +486,7 @@ This means CI or local tooling can override individual settings via process envi
 
 Never copy the entire process environment into Worker bindings.
 
-`celld/env.ts` declares the Worker `Env` bindings contract, and `celld/scripts/env.ts` maintains the matching validation allowlist (`wrangler dev` exposes all keys in `.dev.vars` directly, and `pnpm dev:worker` warns on unexpected keys).
+`celld/env.ts` declares the Worker `Env` bindings contract, and `celld/scripts/env.ts` maintains the matching validation allowlist (`wrangler dev` exposes all keys in `.dev.vars` directly, and `pnpm dev` warns on unexpected keys).
 
 That boundary prevents accidental exposure of values such as:
 
@@ -528,17 +528,18 @@ Root `wrangler.jsonc` is the sole Wrangler configuration for Cloudflare producti
 In a mixed frontend/Worker project:
 
 ```text
-pnpm dev         -> Vite frontend dev server
-pnpm dev:worker  -> wrangler dev (workerd)
+pnpm dev         -> wrangler dev (workerd) + Vite frontend together
+pnpm dev:worker  -> standalone wrangler dev (--worker-only)
+pnpm dev:web     -> standalone Vite frontend dev server
 ```
 
-`pnpm dev:worker`:
+`pnpm dev`:
 
-1. requires `.dev.vars` (or `.env` / `WRANGLER_DEV_VARS_FILE`) and loads it with `process.env` overrides,
+1. requires `.dev.vars` (or `WRANGLER_DEV_VARS_FILE`) and loads it with `process.env` overrides,
 2. defaults `NODE_ENV` to `"development"` if omitted, validates settings via `selectWorkerEnvironment`, and warns on unexpected `.dev.vars` keys,
 3. resolves `WORKER_PORT` (`8787` default or `CONDUCTOR_PORT + 1`),
 4. builds Vite assets with `LOCAL_DEV_HEADERS=1` if `dist/` is missing or contains production HSTS headers,
-5. launches `wrangler dev --ip 127.0.0.1` with `--var NODE_ENV:...` and `--var WEB_ORIGIN:...`.
+5. launches `wrangler dev --ip 127.0.0.1` with `--var NODE_ENV:...` and `--var WEB_ORIGIN:...` alongside Vite proxying `/api` to that Worker port (unless `--worker-only` is passed via `pnpm dev:worker`), tearing down both processes cleanly on exit.
 
 Wrangler keeps local durable state under `.wrangler/state`.
 
@@ -572,16 +573,17 @@ assets.binding = ASSETS
 assets.run_worker_first = true
 ```
 
-The [fetch gateway](./celld/http/gateway.ts) throttles self-declared crawlers before forwarding API/health requests to Hono or frontend requests to `ASSETS.fetch()`. A separate bucket in the existing `RateLimiter` Durable Object allows 30 requests/minute per trusted client IP (configurable with `CRAWLER_REQUESTS_PER_MINUTE`), shared across paths and crawler identities. Health checks are exempt; missing trusted IPs skip this quota. The asset binding retains SPA fallback and generated headers without initializing the application or looking up sessions. Ordinary browser user agents incur no crawler Durable Object call, though all Cloudflare asset requests invoke the Worker. See [ADR-02](./docs/engineering/ARCHITECTURE_DECISIONS.md#adr-02-throttle-self-declared-crawlers-before-asset-and-api-work) for the heuristic and cost limits.
+The [fetch gateway](./celld/http/gateway.ts) throttles self-declared crawlers before forwarding API/health requests to Hono or frontend requests to `ASSETS.fetch()`. A separate bucket in the existing `RateLimiter` Durable Object allows 30 requests/minute per verified client IP (configurable with `CRAWLER_REQUESTS_PER_MINUTE`), shared across paths and crawler identities. Health checks are exempt; `clientIp()` reads `CF-Connecting-IP` in production and returns `undefined` in development (missing IPs skip this quota). The asset binding retains SPA fallback and generated headers without initializing the application or looking up sessions. Ordinary browser user agents incur no crawler Durable Object call, though all Cloudflare asset requests invoke the Worker. See [ADR-02](./docs/engineering/ARCHITECTURE_DECISIONS.md#adr-02-throttle-self-declared-crawlers-before-asset-and-api-work) for the heuristic and cost limits.
 
-React/Vite compiles Charoo into `dist/`. `pnpm build` reads `wrangler.jsonc` `vars` automatically (`NODE_ENV`, `WEB_ORIGIN`, `LIVEKIT_URL`), taking precedence over shell `NODE_ENV` so production builds always emit `Strict-Transport-Security` and `upgrade-insecure-requests`. Setting `LOCAL_DEV_HEADERS=1` omits those HTTPS-only headers for local HTTP builds without altering React's production bundle mode. LiveKit's configured origins are included in the CSP; provider secrets never enter the browser bundle.
+React/Vite compiles Charoo into `dist/`. `pnpm build` merges build environment variables with `wrangler.jsonc` `vars` (so `wrangler.jsonc` takes precedence over shell `NODE_ENV` while optional build variables such as `LIVEKIT_URL` from Dashboard Build Variables or `wrangler.jsonc` are preserved), emitting `Strict-Transport-Security` and `upgrade-insecure-requests`. Setting `LOCAL_DEV_HEADERS=1` omits those HTTPS-only headers for local HTTP builds without altering React's production bundle mode. LiveKit's configured origins are included in the CSP; provider secrets never enter the browser bundle.
 
 ## 20. Production and Preview deployment
 
-Cloudflare production deploys via Cloudflare Dashboard Git integration (Workers Builds) reading root `wrangler.jsonc` (`pnpm run build`, followed by `wrangler deploy`).
+Cloudflare production deploys via Cloudflare Dashboard Git integration (Workers Builds) reading root `wrangler.jsonc` (`pnpm run build`, followed by `npx wrangler deploy`, with non-production Preview Builds configured for `npx wrangler preview`).
 
+- Non-secret variables (`vars` / `previews.vars`) stay tracked directly in `wrangler.jsonc` rather than in the Dashboard, while sensitive keys stay in Cloudflare Worker Secrets.
 - `"workers_dev": false` disables the public `charoo-live.*.workers.dev` hostname; production traffic is served exclusively through the dashboard-managed `chat.charoo.live` custom domain matching `WEB_ORIGIN`.
-- `"preview_urls": false` keeps preview URLs off until the isolated resources declared in `previews` (D1 `charoo-d1-preview` currently marked `"<REPLACE_ME>"`, R2 `charoo-media-preview`, Queue producer `charoo-jobs-preview`, and preview Worker Secrets) are provisioned. Dynamic HTTPS preview URLs pass same-origin checks (`Origin === request URL origin`) via `trustedOrigin` and `requestPublicOrigin`, so room invite links, email verification links, and scanner callbacks follow the active preview URL automatically; additional static origins can be supplied via comma-delimited `CORS_ORIGIN`.
+- `"preview_urls": false` stays off permanently so Version URLs (`wrangler versions upload`) can never expose top-level production bindings. Isolated branch Previews use `npx wrangler preview` with `previews` (D1 `charoo-d1-preview` currently marked `"<REPLACE_ME>"`, R2 `charoo-media-preview`, Queue producer `charoo-jobs-preview`, and Preview Base Config secrets via `npx wrangler preview base-config secret put`). Dynamic HTTPS preview URLs pass same-origin checks (`Origin === request URL origin`) via `trustedOrigin` and `requestPublicOrigin`, so room invite links, email verification links, and scanner callbacks follow the active preview URL automatically; additional static origins can be supplied via comma-delimited `CORS_ORIGIN`.
 - Apply remote D1 migrations with `pnpm run db:migrate:remote` before releasing schema changes; the Worker does not run migrations in production and intentionally returns `503` when migrations are pending.
 
 ## 21. Persistent identities and migrations
@@ -604,6 +606,7 @@ Do not casually rename them. Durable Object and D1 migrations must remain append
 pnpm setup
 pnpm dev
 pnpm dev:worker
+pnpm dev:web
 pnpm typecheck
 pnpm test
 pnpm check

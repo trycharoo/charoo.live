@@ -17,6 +17,7 @@ import {
   session,
   actor,
   body,
+  clientIp,
   rate,
   socketRequest,
   trustedOrigin,
@@ -83,9 +84,7 @@ app.use("*", async (c, next) => {
   } catch {
     throw new HttpError(503, "Service temporarily unavailable");
   }
-  const ip = c.env.TRUSTED_CLIENT_IP_HEADER
-    ? c.req.header(c.env.TRUSTED_CLIENT_IP_HEADER)
-    : undefined;
+  const ip = clientIp(c.env, c.req.raw.headers);
   c.set("clientKey", ip?.slice(0, 128) || "anonymous");
   const s = await session(c);
   c.set("session", s);

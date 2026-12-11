@@ -48,7 +48,6 @@ config.vars = {
   AI_BASE_URL: `${providerOrigin}/v1`,
   AI_API_KEY: "fixture-ai-key",
   AI_MODEL: "fixture-model",
-  TRUSTED_CLIENT_IP_HEADER: "X-Fixture-Client",
 };
 writeFileSync(`${directory}/wrangler.jsonc`, JSON.stringify(config));
 const build = spawnSync("vite", ["build"], {

@@ -19,7 +19,6 @@ export const workerEnvironment = {
     "AI_BASE_URL",
     "AI_API_KEY",
     "AI_MODEL",
-    "TRUSTED_CLIENT_IP_HEADER",
     "CRAWLER_REQUESTS_PER_MINUTE",
     "ADMIN_NO_AUTH",
   ] as const,
@@ -30,10 +29,7 @@ export type EnvironmentSource = Record<string, string | undefined>;
 export function defaultDevVarsFile(
   processEnvironment: EnvironmentSource = process.env,
 ): string {
-  return (
-    processEnvironment.WRANGLER_DEV_VARS_FILE ||
-    (existsSync(".dev.vars") ? ".dev.vars" : ".env")
-  );
+  return processEnvironment.WRANGLER_DEV_VARS_FILE || ".dev.vars";
 }
 
 export function loadApplicationEnvironment(

@@ -56,6 +56,15 @@ export function parseCorsOrigins(value: string | undefined): string[] {
     .filter((entry) => validHttpOrigin(entry));
 }
 
+export function clientIp(
+  env: Pick<Env, "NODE_ENV">,
+  headers: Pick<Headers, "get">,
+): string | undefined {
+  return env.NODE_ENV === "production"
+    ? headers.get("CF-Connecting-IP")?.trim() || undefined
+    : undefined;
+}
+
 export function requestPublicOrigin(
   env: Pick<Env, "WEB_ORIGIN">,
   requestUrl: string,

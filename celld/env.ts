@@ -63,7 +63,6 @@ export interface Env {
   AI_BASE_URL?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
-  TRUSTED_CLIENT_IP_HEADER?: string;
   CRAWLER_REQUESTS_PER_MINUTE?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   ADMIN_NO_AUTH?: string;

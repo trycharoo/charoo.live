@@ -5,7 +5,7 @@
   "main": "./celld/index.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
-  // Flip to true after provisioning the preview resources below and setting preview Worker secrets.
+  // Version URLs stay off so uploads never expose production bindings; isolated branch Previews use `npx wrangler preview` after preview bindings/secrets are ready.
   "preview_urls": false,
   "assets": {
     "directory": "./dist",
@@ -79,8 +79,6 @@
   "vars": {
     "NODE_ENV": "production",
     "WEB_ORIGIN": "https://chat.charoo.live",
-    "TRUSTED_CLIENT_IP_HEADER": "CF-Connecting-IP",
-    "CRAWLER_REQUESTS_PER_MINUTE": "30",
   },
   "previews": {
     "durable_objects": {
@@ -121,8 +119,6 @@
     "vars": {
       "NODE_ENV": "production",
       "WEB_ORIGIN": "https://chat.charoo.live",
-      "TRUSTED_CLIENT_IP_HEADER": "CF-Connecting-IP",
-      "CRAWLER_REQUESTS_PER_MINUTE": "30",
     },
   },
 }

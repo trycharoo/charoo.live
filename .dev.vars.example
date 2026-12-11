@@ -6,11 +6,8 @@ WEB_ORIGIN=http://127.0.0.1:5173
 # CORS_ORIGIN=http://127.0.0.1:5179
 # Retain this key for the lifetime of the local Wrangler D1 data.
 MESSAGE_KEY=
-# Overrides wrangler.jsonc's CF-Connecting-IP in local development. Set only behind an ingress that strips and supplies it.
-TRUSTED_CLIENT_IP_HEADER=""
 
 # Local email sign-in: start Mailpit separately on port 8025.
-EMAIL_FROM="Charoo <hello@localhost>"
 MAILPIT_URL=http://127.0.0.1:8025
 
 # Optional Google login: uncomment and configure both values.
@@ -18,7 +15,8 @@ MAILPIT_URL=http://127.0.0.1:8025
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
 
-# Optional Resend HTTP email: use with EMAIL_FROM when Mailpit is not configured.
+# Optional Resend HTTP email: configure both when Mailpit is not configured.
+# EMAIL_FROM="Charoo <hello@localhost>"
 # RESEND_API_KEY=
 
 # Optional authenticated media scanner: configure both values to enable uploads.

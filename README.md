@@ -21,18 +21,12 @@ Requirements: Node.js 22.13+ (24 recommended), pnpm 12.9.1. Wrangler is included
 ```sh
 pnpm install --frozen-lockfile
 pnpm setup
-pnpm dev:worker
-```
-
-In another terminal:
-
-```sh
 pnpm dev
 ```
 
-Open the URL printed by Vite. In Conductor, Vite uses `CONDUCTOR_PORT` and `wrangler dev` uses the next port, so separate workspaces can run side by side. Native tests use the next three ports for their runtime, provider fixtures, and test Vite server. Without Conductor's allocation, the defaults remain 5173 for Vite and 8787 for `wrangler dev`. `VITE_PORT` and `WORKER_PORT` override those choices.
+`pnpm dev` starts both `wrangler dev` (`workerd`) and the React/Vite server together. Use `pnpm dev:worker` or `pnpm dev:web` if you need to run either side separately. Open the URL printed by Vite. In Conductor, Vite uses `CONDUCTOR_PORT` and `wrangler dev` uses the next port, so separate workspaces can run side by side. Native tests use the next three ports for their runtime, provider fixtures, and test Vite server. Without Conductor's allocation, the defaults remain 5173 for Vite and 8787 for `wrangler dev`. `VITE_PORT` and `WORKER_PORT` override those choices.
 
-`pnpm setup` writes `.dev.vars` (or the file in `WRANGLER_DEV_VARS_FILE`) with `NODE_ENV="development"`, `WEB_ORIGIN="http://127.0.0.1:5173"`, a generated `MESSAGE_KEY`, `TRUSTED_CLIENT_IP_HEADER=""`, and local Mailpit settings. Keep `.dev.vars` out of Git and retain its `MESSAGE_KEY` for existing local Wrangler state. This local development key does not configure production secrets.
+`pnpm setup` writes `.dev.vars` (or the file in `WRANGLER_DEV_VARS_FILE`) with `NODE_ENV="development"`, `WEB_ORIGIN="http://127.0.0.1:5173"`, a generated `MESSAGE_KEY`, and `MAILPIT_URL="http://127.0.0.1:8025"`. Keep `.dev.vars` out of Git and retain its `MESSAGE_KEY` for existing local Wrangler state. This local development key does not configure production secrets.
 
 Vite proxies `/api` HTTP and socket requests to `wrangler dev`. `WEB_ORIGIN` must match the browser origin exactly in production, including its port and without a trailing slash. In development, Vite normalizes same-origin requests to the workspace's configured `WEB_ORIGIN`; direct Worker requests still need a configured origin. `localhost` and `127.0.0.1` are accepted as aliases on the configured port. Guest rooms work immediately. Start Mailpit separately on port 8025 to enable local email sign-in; production uses Resend HTTP.
 
@@ -52,15 +46,16 @@ Appearance is available from the top bar's palette button and the main sidebar, 
 
 Wrangler preserves local durable state under `.wrangler/state`. Development automatically initializes the same SQL migrations used in production via `DB.batch` and records them in `d1_migrations`, or you can apply them explicitly with `pnpm run db:migrate:local`. Application rooms use `charoo:<uuid>` and SQLite tables beginning with `charoo_`.
 
-`pnpm dev:worker` rebuilds the frontend with `LOCAL_DEV_HEADERS=1` if `dist/` is missing or carries production HSTS headers. To test a production-bundled frontend directly through `wrangler dev`, set `WEB_ORIGIN` in `.dev.vars` to the `wrangler dev` origin, run `LOCAL_DEV_HEADERS=1 pnpm build`, start `pnpm dev:worker`, and open the Worker port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
+`pnpm dev` (and `pnpm dev:worker`) rebuilds the frontend with `LOCAL_DEV_HEADERS=1` if `dist/` is missing or carries production HSTS headers. To test a production-bundled frontend directly through `wrangler dev`, set `WEB_ORIGIN` in `.dev.vars` to the `wrangler dev` origin, run `LOCAL_DEV_HEADERS=1 pnpm build`, start `pnpm dev:worker`, and open the Worker port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
 
 ## Commands
 
 | Command                           | Purpose                                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `pnpm setup`                      | Fill missing `.dev.vars` defaults and generate a local `MESSAGE_KEY`                                                |
-| `pnpm dev`                        | React/Vite development server                                                                                       |
-| `pnpm dev:worker`                 | Local `wrangler dev` (`workerd`) development with persistent state                                                  |
+| `pnpm dev`                        | Start both `wrangler dev` (`workerd`) and the React/Vite server together                                            |
+| `pnpm dev:web`                    | Standalone React/Vite development server                                                                            |
+| `pnpm dev:worker`                 | Standalone `wrangler dev` (`workerd`) development with persistent state                                             |
 | `pnpm build`                      | Check types and build production assets using `wrangler.jsonc` `vars`                                               |
 | `pnpm check`                      | Check types and run SQLite-backed backend tests                                                                     |
 | `pnpm run check:deploy`           | Build production assets and validate `wrangler.jsonc` with `wrangler deploy --dry-run`                              |
@@ -93,13 +88,13 @@ When carrying an environment file over from an earlier setup, remove obsolete se
 | `CONDUCTOR_PORT`                                                                           | First port in this workspace's allocated block; Vite uses it and `wrangler dev` uses +1      |
 | `VITE_PORT`                                                                                | Optional Vite port override; defaults to `CONDUCTOR_PORT` or 5173                            |
 | `WORKER_PORT`                                                                              | Optional `wrangler dev` port override; defaults to `CONDUCTOR_PORT + 1` or 8787              |
-| `TRUST_PROXY_CIDRS`                                                                        | `TRUSTED_CLIENT_IP_HEADER`, set only behind ingress that strips and supplies that header     |
+| `TRUST_PROXY_CIDRS`                                                                        | Cloudflare production reads `CF-Connecting-IP` automatically                                |
 
-`wrangler dev` loads all keys from `.dev.vars` directly into the Worker environment, so keep unrelated credentials out of `.dev.vars`. `pnpm dev:worker` validates required values, origins, and provider groups via `selectWorkerEnvironment` and warns if unexpected keys are present.
+`wrangler dev` loads all keys from `.dev.vars` directly into the Worker environment, so keep unrelated credentials out of `.dev.vars`. `pnpm dev` validates required values, origins, and provider groups via `selectWorkerEnvironment` and warns if unexpected keys are present.
 
 ### Crawler rate limits
 
-Cloudflare production limits self-declared crawlers to **30 requests per minute per IP**, shared across pages, assets and API paths. Set the nonsecret `CRAWLER_REQUESTS_PER_MINUTE` variable in `wrangler.jsonc` to a positive integer to tune this allowance; invalid/missing values use 30. Excess requests receive `429`, `Retry-After: 60` and `Cache-Control: no-store`. A limiter outage returns `503` to identified crawlers. Health checks are exempt. Only the configured ingress IP header is trusted (`CF-Connecting-IP` on Cloudflare); absent trusted IPs skip the crawler quota. Never configure an arbitrary forwarded header from an untrusted client.
+In production (`NODE_ENV === "production"`), Charoo reads Cloudflare's verified `CF-Connecting-IP` header automatically and throttles self-declared crawlers to **30 requests per minute per IP**, shared across pages, assets and API paths (`NODE_ENV !== "production"` ignores client-IP headers and skips shared crawler bucketing). Set `CRAWLER_REQUESTS_PER_MINUTE` in `wrangler.jsonc` to override that quota; invalid/missing values use 30. Excess requests receive `429`, `Retry-After: 60` and `Cache-Control: no-store`. A limiter outage returns `503` to identified crawlers. Health checks are exempt. Never trust unverified forwarded IP headers (`X-Forwarded-For`, `X-Real-IP`).
 
 This uses the existing `RateLimiter` Durable Object and requires no migration or new service. Cloudflare asset requests invoke the Worker before `ASSETS.fetch`. User-agent identification can be disguised and does not verify a search engine's identity. No crawler gets an exemption based on its claimed name.
 
@@ -155,9 +150,9 @@ The assistant sends a bounded style prompt without conversation history. LiveKit
 `wrangler.jsonc` is the single Wrangler configuration for Cloudflare production, Cloudflare Preview deployments, and local `wrangler dev`.
 
 - **Worker & custom domain:** Deploys `charoo-live` with its Durable Objects, `charoo-d1-db` D1 database, `charoo-media` R2 bucket, and `charoo-jobs` queues. `"workers_dev": false` keeps the `*.workers.dev` hostname disabled so traffic uses the custom domain **https://chat.charoo.live** attached in Cloudflare Dashboard **Domains & Routes** (`vars.WEB_ORIGIN` must match it exactly).
-- **Dashboard Git deployment (Workers Builds):** Connect the repository in the Cloudflare Dashboard with build command `pnpm run build` and deploy command `npx wrangler deploy`. `pnpm build` reads public production settings from `wrangler.jsonc` for generated security headers (including `Strict-Transport-Security`, `upgrade-insecure-requests`, and LiveKit origins when configured).
-- **Secrets:** Manage `MESSAGE_KEY` (a base64-encoded 32-byte random key) and provider secrets (`GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `MEDIA_SCANNER_TOKEN`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AI_API_KEY`) as Worker Secrets in the Cloudflare Dashboard — never in `wrangler.jsonc` `vars` or frontend `VITE_*` variables. Preserve `MESSAGE_KEY` across deployments: replacing it prevents existing messages and invitations from being decrypted. Nonsecret settings (`GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `LIVEKIT_URL`, `AI_BASE_URL`, `AI_MODEL`, `MEDIA_SCANNER_URL`) go in `wrangler.jsonc` under `vars`.
-- **Preview deployments (prepared under `previews`, currently `"preview_urls": false`):** `wrangler.jsonc` keeps `"preview_urls": false` while isolating preview bindings under `previews` (including `"<REPLACE_ME>"` for `previews.d1_databases[0].database_id`). Dynamic per-PR HTTPS preview URLs work via same-origin trust (`Origin === request URL origin`), so no wildcard origin suffix variable is required. To activate isolated Cloudflare Previews:
+- **Dashboard Git deployment (Workers Builds):** Connect the repository in the Cloudflare Dashboard with build command `pnpm run build`, production deploy command `npx wrangler deploy`, and non-production branch deploy command `npx wrangler preview` (keep Preview Builds turned off until preview bindings and secrets below are ready). `pnpm build` merges build environment variables with `wrangler.jsonc` `vars` (including `LIVEKIT_URL` if set in Dashboard Build Variables or `wrangler.jsonc`) for generated security headers (`Strict-Transport-Security`, `upgrade-insecure-requests`, and LiveKit CSP origins).
+- **Secrets & variables:** Manage `MESSAGE_KEY` (a base64-encoded 32-byte random key) and optional provider secrets (`GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `MEDIA_SCANNER_TOKEN`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AI_API_KEY`) as Worker Secrets in the Cloudflare Dashboard — never in `wrangler.jsonc` `vars` or frontend `VITE_*` variables. Preserve `MESSAGE_KEY` across deployments: replacing it prevents existing messages and invitations from being decrypted. Keep nonsecret settings (`CORS_ORIGIN`, `GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `LIVEKIT_URL`, `AI_BASE_URL`, `AI_MODEL`, `MEDIA_SCANNER_URL`) tracked in `wrangler.jsonc` `vars` / `previews.vars` (`wrangler deploy` reconciles `vars` from Git). (`CF-Connecting-IP` and the 30/min crawler limit apply automatically in production.)
+- **Preview deployments (`npx wrangler preview`, keeping `"preview_urls": false`):** `"preview_urls": false` stays off permanently so Version URLs (`wrangler versions upload`) can never expose top-level production bindings. Isolated branch Previews use the `previews` block in `wrangler.jsonc` (currently with `"<REPLACE_ME>"` for `previews.d1_databases[0].database_id`), and dynamic per-PR HTTPS preview URLs pass same-origin checks (`Origin === request URL origin`) automatically. To activate isolated Cloudflare Previews later:
   1. Provision the preview resources and apply D1 migrations:
 
      ```sh
@@ -167,8 +162,13 @@ The assistant sends a bounded style prompt without conversation history. LiveKit
      ```
 
   2. Replace `"<REPLACE_ME>"` in `previews.d1_databases[0].database_id` in `wrangler.jsonc` with the new preview D1 UUID and apply migrations (`pnpm exec wrangler d1 migrations apply DB --remote` against the preview database).
-  3. Set preview Worker Secrets (at least `MESSAGE_KEY`) in the Cloudflare Dashboard.
-  4. Flip `"preview_urls": true` in `wrangler.jsonc` (requests over HTTPS to each PR preview URL are trusted same-origin automatically).
+  3. Configure Preview Base Config secrets (at least `MESSAGE_KEY`):
+
+     ```sh
+     npx wrangler preview base-config secret put MESSAGE_KEY
+     ```
+
+  4. Enable Preview Builds in Cloudflare Dashboard (**Settings → Build → Branch control**) using deploy command `npx wrangler preview`.
 - **Database migrations before release:** The deploy step publishes Worker code and assets; it does not apply D1 migrations, and the backend intentionally returns `503` when required migrations are missing. Before releasing schema changes, check pending migrations and apply them to production D1:
 
   ```sh

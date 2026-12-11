@@ -18,9 +18,7 @@ export default defineConfig(({ command }) => {
       parseJsonc(readFileSync("wrangler.jsonc", "utf8")).vars ?? {};
     environment = {
       ...process.env,
-      NODE_ENV: wranglerVars.NODE_ENV,
-      WEB_ORIGIN: wranglerVars.WEB_ORIGIN,
-      LIVEKIT_URL: wranglerVars.LIVEKIT_URL,
+      ...wranglerVars,
     };
   } else {
     environment = loadApplicationEnvironment();

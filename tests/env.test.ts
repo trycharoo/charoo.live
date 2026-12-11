@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../celld/env";
-import { selectWorkerEnvironment } from "../celld/scripts/env";
+import {
+  defaultDevVarsFile,
+  selectWorkerEnvironment,
+} from "../celld/scripts/env";
 import { ensureSchema, splitSqlStatements } from "../celld/shared/migrations";
 import { TestD1 } from "./runtime";
 const required = {
@@ -33,7 +36,7 @@ describe("Worker environment", () => {
     expect(
       selectWorkerEnvironment({
         ...required,
-        CELLD_BUCKET: "private-fleet",
+        CLOUDFLARE_API_TOKEN: "private",
         AWS_SECRET_ACCESS_KEY: "private",
         CI_JOB_TOKEN: "private",
       }),
@@ -114,5 +117,11 @@ describe("Worker environment", () => {
         CORS_ORIGIN: "https://a.example, http://127.0.0.1:5179",
       }),
     ).toThrow("Production CORS_ORIGIN must use HTTPS");
+  });
+  it("defaults local environment file to .dev.vars unless overridden", () => {
+    expect(defaultDevVarsFile({})).toBe(".dev.vars");
+    expect(defaultDevVarsFile({ WRANGLER_DEV_VARS_FILE: "custom.vars" })).toBe(
+      "custom.vars",
+    );
   });
 });
