@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { app } from "./app";
+import { clientIp } from "./context";
 
 // This identifies self-declared crawlers, not browsers that hide automation.
 // Claimed search-engine identities get the same quota as other crawlers.
@@ -39,11 +40,9 @@ export async function fetchRequest(
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
   const health = path === "/health" || path === "/api/health";
-  // Only the configured ingress header is trusted. Without it, avoid putting
-  // unrelated visitors into a shared anonymous crawler bucket.
-  const ip = env.TRUSTED_CLIENT_IP_HEADER
-    ? request.headers.get(env.TRUSTED_CLIENT_IP_HEADER)?.trim()
-    : undefined;
+  // Only Cloudflare's verified edge IP header is read in production.
+  // Without it (or in development), skip shared anonymous crawler buckets.
+  const ip = clientIp(env, request.headers);
   if (
     !health &&
     ip &&

@@ -17,6 +17,7 @@ import {
   session,
   actor,
   body,
+  clientIp,
   rate,
   socketRequest,
   trustedOrigin,
@@ -50,16 +51,13 @@ app.use("*", async (c, next) => {
     )
   )
     return next();
-  const origin = c.req.header("Origin");
+  const origin = c.req.header("Origin"),
+    trusted = trustedOrigin(c.env, origin, c.req.url);
   // Local admin tools may omit a session and browser origin. A trusted
   // network guards access; authenticated sessions still require CSRF tokens.
   const noAuthAdmin =
     localAdminEnabled(c.env) && c.req.path.startsWith("/api/admin/");
-  requireThat(
-    !origin || trustedOrigin(c.env, origin) || noAuthAdmin,
-    403,
-    "Untrusted origin",
-  );
+  requireThat(!origin || trusted || noAuthAdmin, 403, "Untrusted origin");
   if (origin) {
     c.header("Access-Control-Allow-Origin", origin);
     c.header("Access-Control-Allow-Credentials", "true");
@@ -71,9 +69,7 @@ app.use("*", async (c, next) => {
     return c.body(null, 204);
   }
   requireThat(
-    ["GET", "HEAD"].includes(c.req.method) ||
-      trustedOrigin(c.env, origin) ||
-      noAuthAdmin,
+    ["GET", "HEAD"].includes(c.req.method) || trusted || noAuthAdmin,
     403,
     "Origin required",
   );
@@ -88,9 +84,7 @@ app.use("*", async (c, next) => {
   } catch {
     throw new HttpError(503, "Service temporarily unavailable");
   }
-  const ip = c.env.TRUSTED_CLIENT_IP_HEADER
-    ? c.req.header(c.env.TRUSTED_CLIENT_IP_HEADER)
-    : undefined;
+  const ip = clientIp(c.env, c.req.raw.headers);
   c.set("clientKey", ip?.slice(0, 128) || "anonymous");
   const s = await session(c);
   c.set("session", s);

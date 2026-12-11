@@ -1,82 +1,161 @@
-import { spawnSync } from "node:child_process";
-import { createConnection } from "node:net";
-import { native, nativeEnvironment, developmentWatchArguments } from "./cli";
-import { writeFileSync, existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
+  defaultDevVarsFile,
+  extraDevVarsKeys,
   loadApplicationEnvironment,
   selectWorkerEnvironment,
-  serializeDevVars,
 } from "./env";
-import { devCelldPort, workspaceWebOrigin } from "./ports";
+import { devWorkerPort, workspaceWebOrigin } from "./ports";
 
-const source = loadApplicationEnvironment(process.env.CELLD_ENV_FILE || ".env");
-const environment = selectWorkerEnvironment({
+const devVarsFile = defaultDevVarsFile();
+if (!existsSync(devVarsFile)) {
+  throw new Error(
+    `Missing local configuration file (${devVarsFile}). Run "pnpm setup" first.`,
+  );
+}
+
+const source = loadApplicationEnvironment(devVarsFile);
+const nodeEnv = source.NODE_ENV || "development";
+const webOrigin =
+  process.env.WEB_ORIGIN || workspaceWebOrigin(source.WEB_ORIGIN, source);
+selectWorkerEnvironment({
   ...source,
-  WEB_ORIGIN:
-    process.env.WEB_ORIGIN || workspaceWebOrigin(source.WEB_ORIGIN, source),
+  NODE_ENV: nodeEnv,
+  WEB_ORIGIN: webOrigin,
 });
-const args = process.argv.slice(2).filter((arg) => arg !== "--");
+
+const extraKeys = extraDevVarsKeys(devVarsFile);
+if (extraKeys.length > 0) {
+  console.warn(
+    `Warning: ${devVarsFile} contains extra keys (${extraKeys.join(", ")}); wrangler dev exposes all keys in ${devVarsFile} to the Worker.`,
+  );
+}
+
+function parsePortArgument(args: string[]): number | undefined {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    const value =
+      arg === "--port"
+        ? args[index + 1]
+        : arg.startsWith("--port=")
+          ? arg.slice("--port=".length)
+          : undefined;
+    if (!value) continue;
+    const port = Number(value);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+  }
+  return undefined;
+}
+
+const rawArgs = process.argv.slice(2).filter((arg) => arg !== "--");
+const workerOnly = rawArgs.includes("--worker-only");
+const args = rawArgs.filter((arg) => arg !== "--worker-only");
 const hasPortArgument =
   args.some((arg, index) => arg === "--port" && !!args[index + 1]) ||
   args.some((arg) => arg.startsWith("--port="));
-const allocatedPort = hasPortArgument ? undefined : devCelldPort();
+const workerPort = parsePortArgument(args) ?? devWorkerPort(source);
+const allocatedPort = hasPortArgument ? undefined : workerPort;
+const hasEnvFileArgument = args.some(
+  (arg) => arg === "--env-file" || arg.startsWith("--env-file="),
+);
+const devEnvironment = {
+  ...process.env,
+  PATH: `${resolve("node_modules/.bin")}:${process.env.PATH || ""}`,
+};
 
-async function portStatus(
-  port: number,
-): Promise<"celld" | "occupied" | "free"> {
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
-      signal: AbortSignal.timeout(700),
-    });
-    if (response.ok) return "celld";
-  } catch {}
-
-  return new Promise((resolve) => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    let settled = false;
-    const finish = (status: "occupied" | "free") => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(status);
-    };
-    socket.setTimeout(700, () => finish("occupied"));
-    socket.once("connect", () => finish("occupied"));
-    socket.once("error", () => finish("free"));
-  });
-}
-
-if (allocatedPort) {
-  const status = await portStatus(allocatedPort);
-  if (status === "celld") {
-    console.log(
-      `Celld is already running at http://127.0.0.1:${allocatedPort}; reusing it.`,
-    );
-    process.exit(0);
-  }
-  if (status === "occupied")
-    throw new Error(
-      `Port ${allocatedPort} is occupied by a service that did not pass the Celld health check. Set CELLD_PORT to a free port or stop that service.`,
-    );
-}
-
-writeFileSync(".dev.vars", serializeDevVars(environment), {
-  encoding: "utf8",
-  mode: 0o600,
-});
-
-if (!existsSync("dist/index.html")) {
+const needsLocalAssets =
+  !existsSync("dist/index.html") ||
+  !existsSync("dist/_headers") ||
+  readFileSync("dist/_headers", "utf8").includes("Strict-Transport-Security");
+if (needsLocalAssets) {
   const build = spawnSync("vite", ["build"], {
     stdio: "inherit",
-    env: nativeEnvironment(),
+    env: {
+      ...devEnvironment,
+      LOCAL_DEV_HEADERS: "1",
+    },
   });
   if (build.status !== 0) throw new Error("Frontend build failed");
 }
-process.exitCode = await native([
-  "dev",
-  process.env.CELLD_CONFIG || ".",
-  ...developmentWatchArguments(args),
-  ...(allocatedPort ? ["--port", String(allocatedPort)] : []),
-  ...args,
-]);
+
+const worker = spawn(
+  "wrangler",
+  [
+    "dev",
+    "--ip",
+    "127.0.0.1",
+    ...(allocatedPort ? ["--port", String(allocatedPort)] : []),
+    ...(devVarsFile !== ".dev.vars" && !hasEnvFileArgument
+      ? ["--env-file", devVarsFile]
+      : []),
+    ...(!workerOnly ? ["--show-interactive-dev-session=false"] : []),
+    "--var",
+    `NODE_ENV:${nodeEnv}`,
+    "--var",
+    `WEB_ORIGIN:${webOrigin}`,
+    ...args,
+  ],
+  {
+    stdio: workerOnly ? "inherit" : ["ignore", "inherit", "inherit"],
+    env: devEnvironment,
+  },
+);
+
+const children = [worker];
+if (!workerOnly) {
+  children.push(
+    spawn("vite", ["--host", "127.0.0.1"], {
+      stdio: "inherit",
+      env: {
+        ...devEnvironment,
+        WEB_ORIGIN: webOrigin,
+        WORKER_API_TARGET: `http://127.0.0.1:${workerPort}`,
+      },
+    }),
+  );
+}
+
+let stopping = false;
+let firstFailure: number | undefined;
+
+function stopAll(signal: NodeJS.Signals) {
+  stopping = true;
+  for (const child of children) {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill(signal);
+    }
+  }
+}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => stopAll(signal));
+}
+
+await Promise.all(
+  children.map(
+    (child) =>
+      new Promise<void>((resolveChild, rejectChild) => {
+        child.on("error", (error) => {
+          stopAll("SIGTERM");
+          rejectChild(error);
+        });
+        child.on("exit", (code, signal) => {
+          const gracefulSignal = signal === "SIGINT" || signal === "SIGTERM";
+          if (!stopping && !gracefulSignal) {
+            if (code !== 0 && firstFailure === undefined) {
+              firstFailure = code ?? 1;
+            }
+            if (children.length > 1) {
+              stopAll("SIGTERM");
+            }
+          }
+          resolveChild();
+        });
+      }),
+  ),
+);
+
+process.exitCode = firstFailure ?? 0;

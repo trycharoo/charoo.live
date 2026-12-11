@@ -1,45 +1,30 @@
 {
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "charoo-live",
+  "account_id": "ab45524ac8e5dd8e2d2a45c5949f018a",
   "main": "./celld/index.ts",
   "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  // Version URLs stay off so uploads never expose production bindings; isolated branch Previews use `npx wrangler preview` after preview bindings/secrets are ready.
+  "preview_urls": false,
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/health"],
+    "binding": "ASSETS",
+    "run_worker_first": true,
   },
   "durable_objects": {
     "bindings": [
-      {
-        "name": "ROOM",
-        "class_name": "Room",
-      },
-      {
-        "name": "APP",
-        "class_name": "AppCoordinator",
-      },
-      {
-        "name": "MATCHER",
-        "class_name": "Matcher",
-      },
-      {
-        "name": "USER_HUB",
-        "class_name": "UserHub",
-      },
-      {
-        "name": "DISCOVERY",
-        "class_name": "Discovery",
-      },
-      {
-        "name": "RATE_LIMITER",
-        "class_name": "RateLimiter",
-      },
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "APP", "class_name": "AppCoordinator" },
+      { "name": "MATCHER", "class_name": "Matcher" },
+      { "name": "USER_HUB", "class_name": "UserHub" },
+      { "name": "DISCOVERY", "class_name": "Discovery" },
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
     ],
   },
   "migrations": [
-    {
-      "tag": "v1",
-      "new_sqlite_classes": ["Room"],
-    },
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
     {
       "tag": "v2",
       "new_sqlite_classes": [
@@ -54,7 +39,7 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "charoo",
+      "database_name": "charoo-d1-db",
       "database_id": "7db6b08c-c9ef-44ae-8815-0c789eac81ff",
       "migrations_dir": "celld/migrations",
     },
@@ -88,6 +73,52 @@
     {
       "type": "Text",
       "globs": ["**/*.sql"],
+      "fallthrough": false,
     },
   ],
+  "vars": {
+    "NODE_ENV": "production",
+    "WEB_ORIGIN": "https://chat.charoo.live",
+  },
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        { "name": "ROOM", "class_name": "Room" },
+        { "name": "APP", "class_name": "AppCoordinator" },
+        { "name": "MATCHER", "class_name": "Matcher" },
+        { "name": "USER_HUB", "class_name": "UserHub" },
+        { "name": "DISCOVERY", "class_name": "Discovery" },
+        { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
+      ],
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "charoo-d1-preview",
+        // TODO: run `wrangler d1 create charoo-d1-preview`, apply migrations, and paste the UUID here.
+        "database_id": "<REPLACE_ME>",
+        "migrations_dir": "celld/migrations",
+      },
+    ],
+    "r2_buckets": [
+      {
+        "binding": "MEDIA",
+        // TODO: create via `wrangler r2 bucket create charoo-media-preview`.
+        "bucket_name": "charoo-media-preview",
+      },
+    ],
+    "queues": {
+      "producers": [
+        {
+          "binding": "JOBS",
+          // TODO: create via `wrangler queues create charoo-jobs-preview`.
+          "queue": "charoo-jobs-preview",
+        },
+      ],
+    },
+    "vars": {
+      "NODE_ENV": "production",
+      "WEB_ORIGIN": "https://chat.charoo.live",
+    },
+  },
 }

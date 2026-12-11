@@ -35,18 +35,71 @@ export const uuid = (value: string | undefined) =>
     .uuid()
     .transform((value) => value.toLowerCase())
     .parse(value);
+function validHttpOrigin(value: string): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.origin === value &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function parseCorsOrigins(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => validHttpOrigin(entry));
+}
+
+export function clientIp(
+  env: Pick<Env, "NODE_ENV">,
+  headers: Pick<Headers, "get">,
+): string | undefined {
+  return env.NODE_ENV === "production"
+    ? headers.get("CF-Connecting-IP")?.trim() || undefined
+    : undefined;
+}
+
+export function requestPublicOrigin(
+  env: Pick<Env, "WEB_ORIGIN">,
+  requestUrl: string,
+): string {
+  try {
+    const parsed = new URL(requestUrl);
+    if (parsed.protocol === "https:") return parsed.origin;
+  } catch {}
+  return env.WEB_ORIGIN;
+}
+
 // Browsers treat localhost and 127.0.0.1 as separate origins even when they
 // reach the same Vite server. Accept that alias only on the configured port;
-// Vite normalizes same-origin fallback-port requests before proxying to Celld.
+// Vite normalizes same-origin fallback-port requests before proxying to the Worker.
 export function trustedOrigin(
-  env: Pick<Env, "WEB_ORIGIN" | "ADMIN_ORIGIN" | "NODE_ENV">,
+  env: Pick<Env, "WEB_ORIGIN" | "CORS_ORIGIN" | "NODE_ENV">,
   origin: string | undefined | null,
+  requestUrl?: string,
 ): boolean {
-  if (!origin) return false;
-  const configuredOrigins = [env.WEB_ORIGIN, env.ADMIN_ORIGIN].filter(
-    (value): value is string => !!value,
-  );
+  if (!origin || !validHttpOrigin(origin)) return false;
+  const configuredOrigins = [
+    ...(validHttpOrigin(env.WEB_ORIGIN) ? [env.WEB_ORIGIN] : []),
+    ...parseCorsOrigins(env.CORS_ORIGIN),
+  ];
   if (configuredOrigins.includes(origin)) return true;
+  if (requestUrl) {
+    try {
+      const requestOrigin = new URL(requestUrl);
+      if (
+        requestOrigin.protocol === "https:" &&
+        requestOrigin.origin === origin
+      )
+        return true;
+    } catch {}
+  }
   if (env.NODE_ENV === "production") return false;
   try {
     const a = new URL(origin),
@@ -125,7 +178,7 @@ export async function userRate(
 }
 export function socketRequest(c: HttpContext) {
   requireThat(
-    trustedOrigin(c.env, c.req.header("Origin")),
+    trustedOrigin(c.env, c.req.header("Origin"), c.req.url),
     403,
     "Untrusted origin",
   );

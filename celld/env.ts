@@ -2,30 +2,8 @@ import type { Room } from "./durable-objects/room";
 import type { AppCoordinator } from "./durable-objects/app";
 import type { Matcher } from "./durable-objects/matcher";
 import type { UserHub, Discovery, RateLimiter } from "./durable-objects/hubs";
-export const workerEnvironment = {
-  required: ["WEB_ORIGIN", "MESSAGE_KEY"] as const,
-  optional: [
-    "NODE_ENV",
-    "ADMIN_ORIGIN",
-    "EMAIL_FROM",
-    "RESEND_API_KEY",
-    "MAILPIT_URL",
-    "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET",
-    "MEDIA_SCANNER_URL",
-    "MEDIA_SCANNER_TOKEN",
-    "LIVEKIT_URL",
-    "LIVEKIT_API_KEY",
-    "LIVEKIT_API_SECRET",
-    "AI_BASE_URL",
-    "AI_API_KEY",
-    "AI_MODEL",
-    "TRUSTED_CLIENT_IP_HEADER",
-    "CRAWLER_REQUESTS_PER_MINUTE",
-    "ADMIN_NO_AUTH",
-  ] as const,
-};
-// Celld RPC returns plain values. Keep its structural client surface explicit;
+// Keep celld/scripts/env.ts workerEnvironment in sync with Env variables below.
+// Keep the structural Durable Object client surface explicit;
 // Cloudflare's promise-pipelining conditional types recurse through command payloads.
 interface ObjectBinding<T> {
   getByName(name: string): T;
@@ -69,7 +47,7 @@ type DiscoveryClient = Pick<Discovery, "notify" | "fetch">;
 type RateClient = Pick<RateLimiter, "limit">;
 export interface Env {
   WEB_ORIGIN: string;
-  ADMIN_ORIGIN?: string;
+  CORS_ORIGIN?: string;
   MESSAGE_KEY: string;
   NODE_ENV?: string;
   EMAIL_FROM?: string;
@@ -85,7 +63,6 @@ export interface Env {
   AI_BASE_URL?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
-  TRUSTED_CLIENT_IP_HEADER?: string;
   CRAWLER_REQUESTS_PER_MINUTE?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   ADMIN_NO_AUTH?: string;

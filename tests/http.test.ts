@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixture } from "./runtime";
 import { app } from "../celld/http/app";
+import { trustedOrigin } from "../celld/http/context";
 import { iso, roomStub } from "../celld/shared/data";
 const origin = "http://localhost:5173";
+afterEach(() => vi.unstubAllGlobals());
 async function request(
   f: Awaited<ReturnType<typeof fixture>>,
   path: string,
@@ -571,5 +573,149 @@ describe("HTTP API", () => {
       )
     ).json();
     expect(filtered.length).toBe(1);
+  });
+  it("trusts matching HTTPS request origins and validated comma-delimited CORS_ORIGIN values", () => {
+    const prodEnv = {
+      NODE_ENV: "production",
+      WEB_ORIGIN: "https://chat.charoo.live",
+      CORS_ORIGIN:
+        "https://app.charoo.live, *, https://bad.example/path, https://companion.example",
+    };
+    const previewUrl =
+      "https://abc12345-charoo-live.shy-star-eff8.workers.dev/api/rooms";
+    expect(
+      trustedOrigin(
+        prodEnv,
+        "https://abc12345-charoo-live.shy-star-eff8.workers.dev",
+        previewUrl,
+      ),
+    ).toBe(true);
+    expect(trustedOrigin(prodEnv, "https://chat.charoo.live", previewUrl)).toBe(
+      true,
+    );
+    expect(trustedOrigin(prodEnv, "https://app.charoo.live", previewUrl)).toBe(
+      true,
+    );
+    expect(
+      trustedOrigin(prodEnv, "https://companion.example", previewUrl),
+    ).toBe(true);
+    for (const rejected of [
+      "https://other-charoo-live.shy-star-eff8.workers.dev",
+      "https://evil.example",
+      "http://abc12345-charoo-live.shy-star-eff8.workers.dev",
+      "https://bad.example/path",
+      "*",
+    ]) {
+      expect(trustedOrigin(prodEnv, rejected, previewUrl)).toBe(false);
+    }
+    expect(
+      trustedOrigin(
+        prodEnv,
+        "http://abc12345-charoo-live.shy-star-eff8.workers.dev",
+        "http://abc12345-charoo-live.shy-star-eff8.workers.dev/api/rooms",
+      ),
+    ).toBe(false);
+    const devEnv = {
+      NODE_ENV: "development",
+      WEB_ORIGIN: "http://127.0.0.1:5173",
+      CORS_ORIGIN: "http://127.0.0.1:5179",
+    };
+    expect(trustedOrigin(devEnv, "http://localhost:5179")).toBe(true);
+    expect(
+      trustedOrigin(
+        { ...devEnv, NODE_ENV: "production" },
+        "http://localhost:5179",
+      ),
+    ).toBe(false);
+  });
+
+  it("routes dynamic HTTPS preview requests through same-origin trust and rewrites preview links", async () => {
+    const f = await fixture(),
+      host = await f.guest();
+    const previewOrigin = "https://pr-42-charoo-live.shy-star-eff8.workers.dev";
+    f.env.WEB_ORIGIN = "https://chat.charoo.live";
+    f.env.MAILPIT_URL = "http://mailpit.test";
+    const send = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", send);
+
+    const emailResponse = await app.request(
+      `${previewOrigin}/api/auth/email`,
+      {
+        method: "POST",
+        headers: {
+          Origin: previewOrigin,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: "preview@example.com",
+          communityConsent: true,
+        }),
+      },
+      f.env,
+    );
+    expect(emailResponse.status).toBe(200);
+    const [, mailInit] = send.mock.calls.at(-1)! as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(mailInit.body)).Text).toContain(
+      `${previewOrigin}/#verify=`,
+    );
+
+    f.env.NODE_ENV = "production";
+    const created = await app.request(
+      `${previewOrigin}/api/rooms`,
+      {
+        method: "POST",
+        headers: {
+          Origin: previewOrigin,
+          "Content-Type": "application/json",
+          Cookie: `charoo_session=${host.token}`,
+          "X-CSRF-Token": host.csrf,
+        },
+        body: JSON.stringify({
+          type: "SHARED_GROUP",
+          title: "Preview room",
+        }),
+      },
+      f.env,
+    );
+    expect(created.status).toBe(201);
+    const room = (await created.json()) as { id: string; shareUrl: string };
+    expect(room.shareUrl.startsWith(`${previewOrigin}/#room=`)).toBe(true);
+
+    const fetched = await app.request(
+      `${previewOrigin}/api/rooms/${room.id}`,
+      {
+        method: "GET",
+        headers: {
+          Origin: previewOrigin,
+          Cookie: `charoo_session=${host.token}`,
+        },
+      },
+      f.env,
+    );
+    expect(fetched.status).toBe(200);
+    const snapshot = (await fetched.json()) as { shareUrl: string };
+    expect(snapshot.shareUrl).toBe(room.shareUrl);
+
+    const crossPreview = await app.request(
+      `${previewOrigin}/api/rooms`,
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://pr-99-charoo-live.shy-star-eff8.workers.dev",
+          "Content-Type": "application/json",
+          Cookie: `charoo_session=${host.token}`,
+          "X-CSRF-Token": host.csrf,
+        },
+        body: JSON.stringify({
+          type: "SHARED_GROUP",
+          title: "Cross-preview room",
+        }),
+      },
+      f.env,
+    );
+    expect(crossPreview.status).toBe(403);
   });
 });

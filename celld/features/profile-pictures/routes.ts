@@ -7,6 +7,7 @@ import { HttpError, requireThat, unwrap } from "../../shared/errors";
 import {
   actor,
   body,
+  requestPublicOrigin,
   uuid,
   userRate,
   type HttpEnv,
@@ -30,7 +31,7 @@ async function scanUrl(c: HttpContext, p: any, operation: "read" | "write") {
     .sign(await capabilityKey(c.env.MESSAGE_KEY));
   const url = new URL(
     `/api/profile/picture/${p.id}/scan/${p.scanAttempt}/${operation === "read" ? "input" : "output"}`,
-    c.env.WEB_ORIGIN,
+    requestPublicOrigin(c.env, c.req.url),
   );
   url.searchParams.set("token", token);
   return url.toString();

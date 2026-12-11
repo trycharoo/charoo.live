@@ -1,4 +1,4 @@
-// Celld 0.6.1 permits 1000 and application close codes, following the browser API.
+// Workers WebSockets permit close code 1000 and application codes (4000-4999).
 export const revoked = 4001;
 export function closeSocket(
   ws: WebSocket,

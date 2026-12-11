@@ -18,9 +18,7 @@ const providers =
   `http://127.0.0.1:${nativeProviderPort()}`;
 const testHeaders = { "X-Test-Key": "charoo-native-fixture" };
 async function identity(browser: Browser, verified = false, role = "USER") {
-  const context = await browser.newContext({
-    extraHTTPHeaders: { "X-Fixture-Client": crypto.randomUUID() },
-  });
+  const context = await browser.newContext();
   const response = await context.request.post(`${base}/__test/session`, {
     headers: testHeaders,
     data: { verified, role },
@@ -543,7 +541,7 @@ test("prepare restart persistence", async ({ browser }) => {
   try {
     const r = await group(a, "Restart room");
     const message = {
-      text: "Persist across a Celld restart",
+      text: "Persist across a Worker restart",
       clientMessageId: crypto.randomUUID(),
     };
     expect(
@@ -566,7 +564,6 @@ test("verify restart persistence", async ({ request }) => {
     {
       headers: {
         Cookie: `charoo_session=${saved.session.token}`,
-        "X-Fixture-Client": "restart-client",
       },
     },
   );

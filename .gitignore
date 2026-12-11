@@ -1,16 +1,13 @@
 node_modules/
 .env
 .dev.vars
-.wrangler.deploy.jsonc
 .wrangler/
 .secrets.cloudflare.json
 .secrets.cloudflare.staging.json
-.celld/
 coverage/
 dist/
 .context/
 .env.*
-!.env.example
-!.env.prod.example
+!.dev.vars.example
 playwright-report/
 test-results/

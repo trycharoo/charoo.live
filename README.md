@@ -1,6 +1,6 @@
 # Charoo
 
-Charoo's React application runs on Cloudflare Workers, Hono, Durable Objects, D1, R2 and Queues. Celld **0.6.1** supports local development and optional self-hosted fleet deployment. PostgreSQL, Redis and application S3 credentials are unnecessary.
+Charoo's React application runs on Cloudflare Workers, Hono, Durable Objects, D1, R2 and Queues using a single root `wrangler.jsonc`. Local development runs on `workerd` via `wrangler dev`. PostgreSQL, Redis and application S3 credentials are unnecessary.
 
 The original Charoo working tree remains the design reference. React components, CSS, icons, manifest and service worker live in `src/` and `public/`. Vite builds `dist/`, which the selected Worker runtime serves alongside the API.
 
@@ -16,25 +16,19 @@ In Codex, invoke it with `$engineering-srs-guardian`, for example: **Use $engine
 
 ## Local development
 
-Requirements: Node.js 22.13+ (24 recommended), pnpm 12.9.1, Celld 0.6.1. The scripts find Celld on PATH or at `~/.local/bin/celld`; `CELLD_BIN` can override its location.
+Requirements: Node.js 22.13+ (24 recommended), pnpm 12.9.1. Wrangler is included in project devDependencies.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm setup
-pnpm dev:celld
-```
-
-In another terminal:
-
-```sh
 pnpm dev
 ```
 
-Open the URL printed by Vite. In Conductor, Vite uses `CONDUCTOR_PORT` and Celld uses the next port, so separate workspaces can run side by side. Native tests use the next three ports for their runtime, provider fixtures, and test Vite server. Without Conductor's allocation, the defaults remain 5173 for Vite and 9876 for Celld. `VITE_PORT` and `CELLD_PORT` override those choices.
+`pnpm dev` starts both `wrangler dev` (`workerd`) and the React/Vite server together. Use `pnpm dev:worker` or `pnpm dev:web` if you need to run either side separately. Open the URL printed by Vite. In Conductor, Vite uses `CONDUCTOR_PORT` and `wrangler dev` uses the next port, so separate workspaces can run side by side. Native tests use the next three ports for their runtime, provider fixtures, and test Vite server. Without Conductor's allocation, the defaults remain 5173 for Vite and 8787 for `wrangler dev`. `VITE_PORT` and `WORKER_PORT` override those choices.
 
-For new local Conductor workspaces, keep a private `.env` in the repository's main root (`CONDUCTOR_ROOT_PATH`). Conductor's default Files to copy rule includes `.env*`, so new workspaces receive that local configuration, including `MESSAGE_KEY`. If the root has no configuration yet, run `CELLD_ENV_FILE="$CONDUCTOR_ROOT_PATH/.env" pnpm setup` from an installed workspace. Existing workspaces need their own copy or `pnpm setup`; files are copied when a workspace is created. Keep `.env` out of Git and retain its key for existing local data. This local development key does not configure production secrets.
+`pnpm setup` writes `.dev.vars` (or the file in `WRANGLER_DEV_VARS_FILE`) with `NODE_ENV="development"`, `WEB_ORIGIN="http://127.0.0.1:5173"`, a generated `MESSAGE_KEY`, and `MAILPIT_URL="http://127.0.0.1:8025"`. Keep `.dev.vars` out of Git and retain its `MESSAGE_KEY` for existing local Wrangler state. This local development key does not configure production secrets.
 
-Vite proxies `/api` HTTP and socket requests to Celld. `WEB_ORIGIN` must match the browser origin exactly in production, including its port and without a trailing slash. In development, Vite normalizes same-origin requests to the workspace's configured `WEB_ORIGIN`; direct Celld requests still need a configured origin. `localhost` and `127.0.0.1` are accepted as aliases on the configured port. Guest rooms work immediately. Start Mailpit separately on port 8025 to enable local email sign-in; production uses Resend HTTP.
+Vite proxies `/api` HTTP and socket requests to `wrangler dev`. `WEB_ORIGIN` must match the browser origin exactly in production, including its port and without a trailing slash. In development, Vite normalizes same-origin requests to the workspace's configured `WEB_ORIGIN`; direct Worker requests still need a configured origin. `localhost` and `127.0.0.1` are accepted as aliases on the configured port. Guest rooms work immediately. Start Mailpit separately on port 8025 to enable local email sign-in; production uses Resend HTTP.
 
 Room invitation links open the join dialog automatically. Recipients can continue as guests or sign in with Google/email, then enter the invited room using their chosen nickname. Nickname is required; age and sex are optional. New guests keep these details private by default, and returning users retain their profile visibility setting. Google and email returns preserve the invitation until the recipient confirms their profile.
 
@@ -50,70 +44,65 @@ Inside a room, the left sidebar shows members, invitation tools, and host contro
 
 Appearance is available from the top bar's palette button and the main sidebar, including before sign-in. Choose Pop, Fern, Sunshine, Lavender, Ocean, Mint, Rose, Amber or Slate; switch between light, dark and device appearance; or pick custom accent and background colors. Panels and text adapt across the app, including rooms and dialogs. Changes apply immediately and persist in this browser, with separate custom colors for light and dark appearances. Reset to default restores Charoo's light Pop theme with a warm paper background and bright yellow accents.
 
-The development wrapper excludes test artifacts, `.context`, docs and Vite source files from Celld’s native watcher; backend/config/build changes still rebuild the Worker. Vite owns frontend source updates.
+Wrangler preserves local durable state under `.wrangler/state`. Development automatically initializes the same SQL migrations used in production via `DB.batch` and records them in `d1_migrations`, or you can apply them explicitly with `pnpm run db:migrate:local`. Application rooms use `charoo:<uuid>` and SQLite tables beginning with `charoo_`.
 
-Celld preserves its local state in `.celld/dev`. Development initializes the same SQL migrations used in production and records them in `d1_migrations`. Existing demo Room storage remains isolated: application rooms use `charoo:<uuid>` and SQLite tables beginning with `charoo_`.
-
-`pnpm dev:celld` builds the frontend if `dist/` is absent. To preview a production build directly through Celld, set `WEB_ORIGIN` to the Celld origin, run `pnpm build`, restart Celld, and open the Celld port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
+`pnpm dev` (and `pnpm dev:worker`) rebuilds the frontend with `LOCAL_DEV_HEADERS=1` if `dist/` is missing or carries production HSTS headers. To test a production-bundled frontend directly through `wrangler dev`, set `WEB_ORIGIN` in `.dev.vars` to the `wrangler dev` origin, run `LOCAL_DEV_HEADERS=1 pnpm build`, start `pnpm dev:worker`, and open the Worker port. Keep the Vite origin in `WEB_ORIGIN` when using Vite.
 
 ## Commands
 
-| Command                                                    | Purpose                                                                                                 |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `pnpm setup`                                               | Fill missing local configuration and generate an encryption key                                         |
-| `pnpm dev`                                                 | React/Vite development server                                                                           |
-| `pnpm dev:celld`                                           | Native Celld development with persistent storage                                                        |
-| `pnpm build`                                               | Check types and build production assets                                                                 |
-| `pnpm check`                                               | Check types and run SQLite-backed backend tests                                                         |
-| `pnpm test:browser`                                        | Existing desktop/mobile browser scenarios against running Vite and Celld                                |
-| `pnpm test:native`                                         | Build, start isolated Celld and fixture providers, run native scenarios, restart and verify persistence |
-| `pnpm db:migrate`                                          | Apply append-only D1 migrations to a running fleet                                                      |
-| `pnpm admin:grant USER_UUID ROLE`                          | Grant USER/SUPPORT/MODERATOR/ADMIN through operator D1 access                                           |
-| `pnpm run deploy -- --dry-run --bucket s3://example-fleet` | Native deployment build without publishing                                                              |
+| Command                           | Purpose                                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `pnpm setup`                      | Fill missing `.dev.vars` defaults and generate a local `MESSAGE_KEY`                                                |
+| `pnpm dev`                        | Start both `wrangler dev` (`workerd`) and the React/Vite server together                                            |
+| `pnpm dev:web`                    | Standalone React/Vite development server                                                                            |
+| `pnpm dev:worker`                 | Standalone `wrangler dev` (`workerd`) development with persistent state                                             |
+| `pnpm build`                      | Check types and build production assets using `wrangler.jsonc` `vars`                                               |
+| `pnpm check`                      | Check types and run SQLite-backed backend tests                                                                     |
+| `pnpm run check:deploy`           | Build production assets and validate `wrangler.jsonc` with `wrangler deploy --dry-run`                              |
+| `pnpm run db:migrate:local`       | Apply append-only D1 migrations to local Wrangler state                                                             |
+| `pnpm run db:migrate:remote`      | Apply append-only D1 migrations to remote production D1                                                             |
+| `pnpm admin:grant USER_UUID ROLE` | Grant USER/SUPPORT/MODERATOR/ADMIN through D1 (`--local` by default, or `--remote`)                                 |
+| `pnpm test:browser`               | Existing desktop/mobile browser scenarios against running Vite and `wrangler dev`                                   |
+| `pnpm test:native`                | Build, start isolated `wrangler dev` (`workerd`) and fixture providers, run scenarios, restart & verify persistence |
 
-Use `pnpm run deploy` explicitly: pnpm also has its own unrelated `deploy` subcommand. Native flags pass through to Celld. `CELLD_ENV_FILE` selects an application env file; process variables override it. `CELLD_CONFIG` can select a local development config. Host-only overrides stay outside Worker bindings.
+`WRANGLER_DEV_VARS_FILE` can select a custom local vars file; process variables override it. Extra flags pass through to `wrangler dev` (for example `pnpm dev:worker -- --port 8788`).
 
 ## Application environment
 
-`celld/env.ts` declares the current application environment. `WEB_ORIGIN` and `MESSAGE_KEY` are required; `NODE_ENV` selects development or production behavior. Preserve `MESSAGE_KEY` while keeping the same Celld data: existing encrypted messages and room invitations depend on it. Local and production stores do not need a shared key just because the original app used a shared Supabase database.
+`celld/env.ts` declares the current application environment. `WEB_ORIGIN` and `MESSAGE_KEY` are required; `NODE_ENV` selects development or production behavior. Preserve `MESSAGE_KEY` while keeping the same D1/Room data: existing encrypted messages and room invitations depend on it. Local and production stores do not need a shared key.
 
 `ADMIN_NO_AUTH=true` enables admin tools without a staff session in development only. Keep the API on a trusted network; this mode bypasses browser origin checks for admin endpoints, while signed-in sessions still require CSRF tokens. Production always requires staff authentication.
 
-For a separate staff dashboard, set `ADMIN_ORIGIN=http://127.0.0.1:5179` alongside
-the chat UI's `WEB_ORIGIN`. Both configured origins are trusted; staff roles and
-CSRF checks still apply. Email links requested from the admin origin return to
-that dashboard. Staff email/Google sign-ins and sign-outs are audited, and settings
-updates record the changed values before and after saving. Authentication tokens
-and CSRF values are excluded from audit metadata.
+To trust additional browser origins alongside `WEB_ORIGIN` (such as a companion app on another subdomain or port), set `CORS_ORIGIN` to a comma-separated list of HTTP(S) origins (for example `CORS_ORIGIN=http://127.0.0.1:5179`). HTTPS requests hitting a Cloudflare Preview URL also pass same-origin checks automatically, and room invites, email sign-in links, and scanner callbacks follow that preview origin (Google OAuth still uses `WEB_ORIGIN`). Staff roles and CSRF checks still apply; staff email/Google sign-ins and sign-outs are audited, and settings updates record the changed values before and after saving. Authentication tokens and CSRF values are excluded from audit metadata.
 
-The templates leave optional provider groups commented out. Uncomment and fill a complete group when enabling Google, Resend, scanning, video or AI. These integrations still use their credentials in the Celld implementation.
+`.dev.vars.example` documents all supported local variables and leaves optional provider groups commented out. Uncomment and fill a complete group when enabling Google, Resend, scanning, video or AI.
 
-When carrying an environment file over from the original application, remove the obsolete application settings:
+When carrying an environment file over from an earlier setup, remove obsolete settings:
 
-| Original settings | Current configuration |
-| ----------------- | --------------------- |
-| `DATABASE_URL` | D1 and Durable Object SQLite bindings in `wrangler.jsonc` |
-| `REDIS_URL` | Durable Objects, alarms and Queues |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION` | The `MEDIA` R2 binding; fleet object-store credentials stay in the CLI/node environment |
-| `SMTP_URL` | `RESEND_API_KEY` and `EMAIL_FROM` for production email; Mailpit for local email |
-| `CONDUCTOR_PORT` | First port in this workspace's allocated block; Vite uses it and Celld uses the next port |
-| `VITE_PORT` | Optional Vite port override; defaults to `CONDUCTOR_PORT` or 5173 |
-| `CELLD_PORT` | Optional Celld port override; defaults to `CONDUCTOR_PORT + 1` or 9876 |
-| `TRUST_PROXY_CIDRS` | `TRUSTED_CLIENT_IP_HEADER`, set only behind ingress that strips and supplies that header |
+| Obsolete settings                                                                          | Current configuration                                                                        |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                             | D1 and Durable Object SQLite bindings in `wrangler.jsonc`                                    |
+| `REDIS_URL`                                                                                | Durable Objects, alarms and Queues                                                           |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION` | The `MEDIA` R2 binding in `wrangler.jsonc`                                                   |
+| `SMTP_URL`                                                                                 | `RESEND_API_KEY` and `EMAIL_FROM` for production email; Mailpit for local email              |
+| `CONDUCTOR_PORT`                                                                           | First port in this workspace's allocated block; Vite uses it and `wrangler dev` uses +1      |
+| `VITE_PORT`                                                                                | Optional Vite port override; defaults to `CONDUCTOR_PORT` or 5173                            |
+| `WORKER_PORT`                                                                              | Optional `wrangler dev` port override; defaults to `CONDUCTOR_PORT + 1` or 8787              |
+| `TRUST_PROXY_CIDRS`                                                                        | Cloudflare production reads `CF-Connecting-IP` automatically                                |
 
-`selectWorkerEnvironment` ignores variables outside the allowlist when generating Worker bindings. Remove obsolete credentials from private application env files as well, so those files describe only the services this app uses.
+`wrangler dev` loads all keys from `.dev.vars` directly into the Worker environment, so keep unrelated credentials out of `.dev.vars`. `pnpm dev` validates required values, origins, and provider groups via `selectWorkerEnvironment` and warns if unexpected keys are present.
 
 ### Crawler rate limits
 
-Cloudflare production and staging limit self-declared crawlers to **30 requests per minute per IP**, shared across pages, assets and API paths. Set the nonsecret `CRAWLER_REQUESTS_PER_MINUTE` variable to a positive integer to tune this allowance; invalid/missing values use 30. Excess requests receive `429`, `Retry-After: 60` and `Cache-Control: no-store`. A limiter outage returns `503` to identified crawlers. Health checks are exempt. Only the configured ingress IP header is trusted (`CF-Connecting-IP` on Cloudflare); absent trusted IPs skip the crawler quota. Never configure an arbitrary forwarded header from an untrusted client.
+In production (`NODE_ENV === "production"`), Charoo reads Cloudflare's verified `CF-Connecting-IP` header automatically and throttles self-declared crawlers to **30 requests per minute per IP**, shared across pages, assets and API paths (`NODE_ENV !== "production"` ignores client-IP headers and skips shared crawler bucketing). Set `CRAWLER_REQUESTS_PER_MINUTE` in `wrangler.jsonc` to override that quota; invalid/missing values use 30. Excess requests receive `429`, `Retry-After: 60` and `Cache-Control: no-store`. A limiter outage returns `503` to identified crawlers. Health checks are exempt. Never trust unverified forwarded IP headers (`X-Forwarded-For`, `X-Real-IP`).
 
-This uses the existing RateLimiter Durable Object and requires no migration or new service. Cloudflare asset requests now invoke the Worker before `ASSETS.fetch`, adding invocation cost for ordinary visitors too. Celld keeps asset-first routing, so local/fleet static files are outside this protection. User-agent identification can be disguised and does not verify a search engine's identity. No crawler gets an exemption based on its claimed name.
+This uses the existing `RateLimiter` Durable Object and requires no migration or new service. Cloudflare asset requests invoke the Worker before `ASSETS.fetch`. User-agent identification can be disguised and does not verify a search engine's identity. No crawler gets an exemption based on its claimed name.
 
 Guest access remains available. Existing API protection includes 10 guest-session requests/hour per client key and 180 general API requests/minute. Bots can submit directly without using the form; mandatory login is not required for throttling. Human verification for guest creation would be a separate addition if disguised automation becomes a concern.
 
 ## Architecture and API
 
-[ARCHITECTURE.md](./ARCHITECTURE.md) describes authorities, recovery and the retained Celld conventions.
+[ARCHITECTURE.md](./ARCHITECTURE.md) describes authorities, recovery and runtime boundaries.
 
 The REST API remains under `/api`: authentication, profiles, presence, matching, discovery, conversations, rooms, invitations, messages, read receipts, reactions, host moderation, blocks, reports, requests, contacts, reconnects, media, calls, assistant and staff administration. Messages use REST and retain `clientMessageId` deduplication. Message reports require both `messageId` and `roomId`.
 
@@ -123,7 +112,7 @@ Realtime upgrades are authenticated through Hono:
 - `/api/rooms/:roomId/socket`: room events, typing and ping
 - `/api/discovery/socket`: public discovery invalidations
 
-These sockets retain authentication metadata during hibernation. Each incoming event and outgoing delivery checks current permissions. Clients reconnect with backoff and reload authoritative history. Close code **4001** means access was revoked; **4002** asks the client to reconnect. Celld 0.6.1's WebSocket API restricts the standard server close codes.
+These sockets retain authentication metadata during hibernation. Each incoming event and outgoing delivery checks current permissions. Clients reconnect with backoff and reload authoritative history. Close code **4001** means access was revoked; **4002** asks the client to reconnect.
 
 ## Providers
 
@@ -158,79 +147,53 @@ The assistant sends a bounded style prompt without conversation history. LiveKit
 
 ## Cloudflare deployment
 
-`wrangler.cloudflare.jsonc` deploys the `charoo-live` Worker with its Durable Objects to Cloudflare, using the existing `charoo-d1-db` D1 database and `charoo-media` R2 bucket. The production browser origin is **https://chat.charoo.live**; `vars.WEB_ORIGIN` must match it exactly. This configuration is separate from local Celld development and the fleet deployment below.
+`wrangler.jsonc` is the single Wrangler configuration for Cloudflare production, Cloudflare Preview deployments, and local `wrangler dev`.
 
-### Staging
+- **Worker & custom domain:** Deploys `charoo-live` with its Durable Objects, `charoo-d1-db` D1 database, `charoo-media` R2 bucket, and `charoo-jobs` queues. `"workers_dev": false` keeps the `*.workers.dev` hostname disabled so traffic uses the custom domain **https://chat.charoo.live** attached in Cloudflare Dashboard **Domains & Routes** (`vars.WEB_ORIGIN` must match it exactly).
+- **Dashboard Git deployment (Workers Builds):** Connect the repository in the Cloudflare Dashboard with build command `pnpm run build`, production deploy command `npx wrangler deploy`, and non-production branch deploy command `npx wrangler preview` (keep Preview Builds turned off until preview bindings and secrets below are ready). `pnpm build` merges build environment variables with `wrangler.jsonc` `vars` (including `LIVEKIT_URL` if set in Dashboard Build Variables or `wrangler.jsonc`) for generated security headers (`Strict-Transport-Security`, `upgrade-insecure-requests`, and LiveKit CSP origins).
+- **Secrets & variables:** Manage `MESSAGE_KEY` (a base64-encoded 32-byte random key) and optional provider secrets (`GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `MEDIA_SCANNER_TOKEN`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AI_API_KEY`) as Worker Secrets in the Cloudflare Dashboard — never in `wrangler.jsonc` `vars` or frontend `VITE_*` variables. Preserve `MESSAGE_KEY` across deployments: replacing it prevents existing messages and invitations from being decrypted. Keep nonsecret settings (`CORS_ORIGIN`, `GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `LIVEKIT_URL`, `AI_BASE_URL`, `AI_MODEL`, `MEDIA_SCANNER_URL`) tracked in `wrangler.jsonc` `vars` / `previews.vars` (`wrangler deploy` reconciles `vars` from Git). (`CF-Connecting-IP` and the 30/min crawler limit apply automatically in production.)
+- **Preview deployments (`npx wrangler preview`, keeping `"preview_urls": false`):** `"preview_urls": false` stays off permanently so Version URLs (`wrangler versions upload`) can never expose top-level production bindings. Isolated branch Previews use the `previews` block in `wrangler.jsonc` (currently with `"<REPLACE_ME>"` for `previews.d1_databases[0].database_id`), and dynamic per-PR HTTPS preview URLs pass same-origin checks (`Origin === request URL origin`) automatically. To activate isolated Cloudflare Previews later:
+  1. Provision the preview resources and apply D1 migrations:
 
-`wrangler.staging.jsonc` deploys an isolated `charoo-live-staging` Worker. It uses a separate D1 database, R2 bucket, queues and Durable Object namespaces from production. Its browser origin is **https://charoo-live-staging.shy-star-eff8.workers.dev**. The staging `MESSAGE_KEY` is stored separately in the ignored `.secrets.cloudflare.staging.json`; retain a secure backup and never reuse the production key.
+     ```sh
+     pnpm exec wrangler d1 create charoo-d1-preview
+     pnpm exec wrangler r2 bucket create charoo-media-preview
+     pnpm exec wrangler queues create charoo-jobs-preview
+     ```
 
-The staging resources are provisioned in the configured Cloudflare account. Apply its D1 migrations and check the Worker bundle before deploying it:
+  2. Replace `"<REPLACE_ME>"` in `previews.d1_databases[0].database_id` in `wrangler.jsonc` with the new preview D1 UUID and apply migrations (`pnpm exec wrangler d1 migrations apply DB --remote` against the preview database).
+  3. Configure Preview Base Config secrets (at least `MESSAGE_KEY`):
 
-```sh
-pnpm run db:migrate:cloudflare:staging
-pnpm run deploy:cloudflare:staging:dry-run
-pnpm build:cloudflare:staging
-pnpm exec wrangler deploy --config wrangler.staging.jsonc --secrets-file .secrets.cloudflare.staging.json
-```
+     ```sh
+     npx wrangler preview base-config secret put MESSAGE_KEY
+     ```
 
-Later staging deployments can use `pnpm run deploy:cloudflare:staging`. Provider integrations remain unavailable until their staging credentials and nonsecret settings are configured. Use staging data only; the current implementation review lists open access-control findings.
+  4. Enable Preview Builds in Cloudflare Dashboard (**Settings → Build → Branch control**) using deploy command `npx wrangler preview`.
+- **Database migrations before release:** The deploy step publishes Worker code and assets; it does not apply D1 migrations, and the backend intentionally returns `503` when required migrations are missing. Before releasing schema changes, check pending migrations and apply them to production D1:
 
-`pnpm run build:cloudflare` uses the public production settings from that configuration for the generated security headers, including LiveKit connection origins when configured. The secrets file is only passed to Wrangler for upload.
+  ```sh
+  pnpm exec wrangler d1 migrations list DB --remote
+  pnpm run db:migrate:remote
+  ```
 
-Create the `charoo-jobs` and `charoo-jobs-dead-letter` queues once if they do not already exist, then apply the D1 migrations before deployment:
+- **Initial queue setup (if provisioning a fresh account):**
 
-```sh
-pnpm exec wrangler queues create charoo-jobs --config wrangler.cloudflare.jsonc
-pnpm exec wrangler queues create charoo-jobs-dead-letter --config wrangler.cloudflare.jsonc
-pnpm run db:migrate:cloudflare
-```
+  ```sh
+  pnpm exec wrangler queues create charoo-jobs
+  pnpm exec wrangler queues create charoo-jobs-dead-letter
+  ```
 
-For the first deployment, provide `MESSAGE_KEY` through the private, ignored `.secrets.cloudflare.json` file. It must contain a JSON object mapping secret names to values; `MESSAGE_KEY` must be a base64-encoded 32-byte random key. Keep the file private and retain a secure backup of this key. Deploy the Worker and secrets together:
+- **Granting staff roles:** After an operator's account verifies its email, grant its staff role via D1:
 
-```sh
-pnpm run deploy:cloudflare --secrets-file .secrets.cloudflare.json
-```
-
-Before each release, check for pending migrations with `pnpm exec wrangler d1 migrations list DB --config wrangler.cloudflare.jsonc --remote` and apply them with `pnpm run db:migrate:cloudflare` before publishing newer code. The deploy script builds and publishes the Worker; it does not apply database migrations. The backend intentionally returns `503` when required migrations are missing.
-
-Later deployments can use `pnpm run deploy:cloudflare` to retain the stored secrets. To add or update a provider secret interactively, run `pnpm run secret:cloudflare KEY`, for example `pnpm run secret:cloudflare GOOGLE_CLIENT_SECRET`. Use the complete provider groups described in `.env.example`: put nonsecret URLs, IDs, model names and email sender settings in `wrangler.cloudflare.jsonc` under `vars`, and upload their secret keys with the secret command. AI and video also need their admin feature flags enabled.
-
-Secrets are available to the Worker and its Durable Objects through `env`; keep them out of frontend code and `VITE_*` settings. Preserve `MESSAGE_KEY` across deployments while retaining the same data: replacing it prevents existing messages and room invitations from being decrypted. The Cloudflare scripts do not load production values from `.env` or `.env.production`.
-
-## Deployment
-
-Hosting provisioning and publishing are separate from this migration. Use an existing running Celld fleet with its normal host credentials.
-
-1. Copy `.env.prod.example` to an ignored application env file, fill `MESSAGE_KEY`, HTTPS `WEB_ORIGIN` and desired provider groups. Preserve the key across deployments: existing ciphertext and invitation links depend on it.
-2. Configure TLS and ingress routing for the configured Celld Worker name **`charoo-live`**. For per-client anonymous limits, set `TRUSTED_CLIENT_IP_HEADER` only to a header the ingress strips and supplies. Without it, anonymous clients share a conservative limiter and authenticated clients have individual limits.
-3. Apply D1 migrations through the native fleet CLI:
-
-   ```sh
-   pnpm db:migrate -- --bucket s3://your-fleet
-   ```
-
-4. Prepare the deployable build:
-
-   ```sh
-   CELLD_ENV_FILE=.env.production pnpm run deploy -- --dry-run --bucket s3://your-fleet
-   ```
-
-5. Publishing, when authorized, uses the same command without `--dry-run`. Startup waits for the expected D1 migration records. Keep the Worker name, `ROOM`/`Room` binding, and existing `v1` migration. New classes are introduced by `v2`; future migrations must be appended.
-6. After the operator's account verifies its email, grant its staff role through native D1:
-
-   ```sh
-   pnpm admin:grant USER_UUID ADMIN -- --bucket s3://your-fleet
-   ```
-
-Fleet credentials such as `CELLD_BUCKET`, `S3_ENDPOINT` and cloud credential-chain variables belong to the CLI/node environment. `celld/env.ts` is the Worker allowlist. `.env`, `.dev.vars` and temporary deployment configs are ignored and written privately. There is no public role-grant endpoint.
-
-The production bindings declare R2 storage, a retry queue/dead-letter queue and a one-minute scheduled handler. Alarms and the scheduled handler retry durable outboxes; queue exhaustion does not discard the original operation. Monitor persistent outbox growth, provider availability and the dead-letter queue. Celld provides the underlying disk, bucket durability and ownership protocol.
+  ```sh
+  pnpm admin:grant USER_UUID ADMIN -- --remote
+  ```
 
 ## Validation
 
-Install Chromium once with `pnpm exec playwright install chromium`. `pnpm test:native` uses ports `CONDUCTOR_PORT + 2` through `+4` and isolated storage under `.context`; outside Conductor it falls back to 9887, 8026 and 5176. It does not consume production provider credentials. Backend tests use SQLite and controlled provider responses to exercise concurrent linking, matching/cancellation, acceptance, limits, duplicates, permission denial, ciphertext tampering and interrupted projections. Native scenarios exercise real D1, DO SQL, R2, Queues, sockets, provider HTTP adapters and process restart; the same command then runs the original desktop/mobile browser scenarios against both the built frontend and Vite development. The original browser scenarios cover invitations and desktop/mobile host controls.
+Install Chromium once with `pnpm exec playwright install chromium`. `pnpm test:native` uses ports `CONDUCTOR_PORT + 2` through `+4` and isolated storage under `.context`; outside Conductor it falls back to 9887, 8026 and 5176. It does not consume production provider credentials. Backend tests use SQLite and controlled provider responses to exercise concurrent linking, matching/cancellation, acceptance, limits, duplicates, permission denial, ciphertext tampering and interrupted projections. Native scenarios exercise local `wrangler dev` (`workerd`) D1, Durable Object SQLite, R2, Queues, sockets, provider HTTP adapters and process restart; the same command then runs the original desktop/mobile browser scenarios against both the built frontend and Vite development. The original browser scenarios cover invitations and desktop/mobile host controls.
 
-Real provider accounts and a fleet with multiple nodes are deployment integration checks. The local suite verifies provider contracts and durable recovery without provisioning hosting or contacting those accounts.
+Real provider accounts are deployment integration checks outside local provisioning.
 
 ## Visual comparison
 

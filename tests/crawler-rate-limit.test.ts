@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
 import worker from "../celld/index";
 import { fixture } from "./runtime";
@@ -17,7 +17,7 @@ const context = {
 
 async function setup(max?: string) {
   const f = await fixture();
-  f.env.TRUSTED_CLIENT_IP_HEADER = "CF-Connecting-IP";
+  f.env.NODE_ENV = "production";
   if (max !== undefined) f.env.CRAWLER_REQUESTS_PER_MINUTE = max;
   const assets = vi.fn(
     async (_request: Request) =>
@@ -55,31 +55,53 @@ afterEach(() => {
 });
 
 describe("crawler request gateway", () => {
-  it("routes both Cloudflare targets through the gateway while retaining Celld asset-first routing", () => {
-    for (const file of [
-      "wrangler.cloudflare.jsonc",
-      "wrangler.staging.jsonc",
-    ]) {
-      const config = parse(
-        readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
-      );
-      expect(config.assets).toMatchObject({
-        binding: "ASSETS",
-        run_worker_first: true,
-        not_found_handling: "single-page-application",
-      });
-      expect(config.vars.TRUSTED_CLIENT_IP_HEADER).toBe("CF-Connecting-IP");
-      if (file === "wrangler.cloudflare.jsonc")
-        expect(config.vars.WEB_ORIGIN).toBe("https://chat.charoo.live");
-      const quota = Number(config.vars.CRAWLER_REQUESTS_PER_MINUTE);
-      expect(Number.isSafeInteger(quota)).toBe(true);
-      expect(quota).toBeGreaterThan(0);
-    }
-    const celld = parse(
+  it("routes Cloudflare production through the gateway and prepares isolated previews", () => {
+    const config = parse(
       readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
     );
-    expect(celld.assets.run_worker_first).toEqual(["/api/*", "/health"]);
-    expect(celld.assets.binding).toBeUndefined();
+    expect(config.name).toBe("charoo-live");
+    expect(config.workers_dev).toBe(false);
+    expect(config.preview_urls).toBe(false);
+    expect(config.assets).toMatchObject({
+      binding: "ASSETS",
+      run_worker_first: true,
+      not_found_handling: "single-page-application",
+    });
+    expect(config.vars).toEqual({
+      NODE_ENV: "production",
+      WEB_ORIGIN: "https://chat.charoo.live",
+    });
+    expect(Object.keys(config.vars).sort()).toEqual(["NODE_ENV", "WEB_ORIGIN"]);
+    expect(config.secrets).toBeUndefined();
+    expect(config.previews.durable_objects.bindings).toEqual(
+      config.durable_objects.bindings,
+    );
+    expect(config.previews.d1_databases[0].binding).toBe("DB");
+    expect(config.previews.d1_databases[0].database_id).not.toBe(
+      config.d1_databases[0].database_id,
+    );
+    expect(config.previews.r2_buckets[0].binding).toBe("MEDIA");
+    expect(config.previews.r2_buckets[0].bucket_name).not.toBe(
+      config.r2_buckets[0].bucket_name,
+    );
+    expect(config.previews.queues.producers[0].binding).toBe("JOBS");
+    expect(config.previews.queues.producers[0].queue).not.toBe(
+      config.queues.producers[0].queue,
+    );
+    expect(config.previews.vars).toEqual({
+      NODE_ENV: "production",
+      WEB_ORIGIN: "https://chat.charoo.live",
+    });
+    expect(Object.keys(config.previews.vars).sort()).toEqual([
+      "NODE_ENV",
+      "WEB_ORIGIN",
+    ]);
+    expect(
+      existsSync(new URL("../wrangler.cloudflare.jsonc", import.meta.url)),
+    ).toBe(false);
+    expect(
+      existsSync(new URL("../wrangler.staging.jsonc", import.meta.url)),
+    ).toBe(false);
   });
 
   it("permits thirty requests and rejects the next before touching assets or the API", async () => {
@@ -202,33 +224,20 @@ describe("crawler request gateway", () => {
   it("does not create a shared crawler quota when trusted IP information is unavailable", async () => {
     const f = await setup("1"),
       namespace = vi.spyOn(f.env.RATE_LIMITER, "getByName");
-    for (const trustedHeader of [undefined, "X-Ingress-Client-IP"]) {
-      f.env.TRUSTED_CLIENT_IP_HEADER = trustedHeader;
-      for (let count = 0; count < 3; count++)
-        expect(
-          (
-            await f.request("/", {
-              "X-Forwarded-For": "192.0.2.12",
-              "X-Real-IP": "192.0.2.13",
-            })
-          ).status,
-        ).toBe(200);
-    }
+    for (let count = 0; count < 3; count++)
+      expect(
+        (
+          await f.request("/", {
+            "CF-Connecting-IP": "",
+            "X-Forwarded-For": "192.0.2.12",
+            "X-Real-IP": "192.0.2.13",
+          })
+        ).status,
+      ).toBe(200);
+    f.env.NODE_ENV = "development";
+    for (let count = 0; count < 3; count++)
+      expect((await f.request()).status).toBe(200);
     expect(namespace).not.toHaveBeenCalled();
-  });
-
-  it("uses the explicitly configured ingress header", async () => {
-    const f = await setup("1");
-    f.env.TRUSTED_CLIENT_IP_HEADER = "X-Ingress-Client-IP";
-    expect(
-      (await f.request("/", { "X-Ingress-Client-IP": "192.0.2.20" })).status,
-    ).toBe(200);
-    expect(
-      (await f.request("/", { "X-Ingress-Client-IP": "192.0.2.20" })).status,
-    ).toBe(429);
-    expect(
-      (await f.request("/", { "X-Ingress-Client-IP": "192.0.2.21" })).status,
-    ).toBe(200);
   });
 
   it("leaves health checks available after the crawler quota is exhausted", async () => {
@@ -359,5 +368,39 @@ describe("crawler request gateway", () => {
       .first();
     expect(users.count).toBe(11);
     expect(f.assets).not.toHaveBeenCalled();
+  });
+
+  it("defaults production to CF-Connecting-IP and 30/min while skipping unset dev buckets", async () => {
+    const f = await setup();
+    delete f.env.CRAWLER_REQUESTS_PER_MINUTE;
+    const namespace = vi.spyOn(f.env.RATE_LIMITER, "getByName");
+
+    f.env.NODE_ENV = "development";
+    expect((await f.request()).status).toBe(200);
+    expect(namespace).not.toHaveBeenCalled();
+
+    f.env.NODE_ENV = "production";
+    for (let count = 0; count < 30; count++) {
+      expect(
+        (
+          await f.request("/", {
+            "X-Forwarded-For": `192.0.2.${50 + count}`,
+            "X-Real-IP": `198.51.100.${50 + count}`,
+          })
+        ).status,
+      ).toBe(200);
+    }
+    expect(namespace).toHaveBeenCalledTimes(30);
+    expect(
+      (
+        await f.request("/", {
+          "X-Forwarded-For": "203.0.113.10",
+          "X-Real-IP": "203.0.113.11",
+        })
+      ).status,
+    ).toBe(429);
+    expect(
+      (await f.request("/", { "CF-Connecting-IP": "192.0.2.99" })).status,
+    ).toBe(200);
   });
 });

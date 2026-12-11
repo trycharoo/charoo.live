@@ -54,13 +54,14 @@ async function emailCredential(f: Fixture, userId: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("staff authentication and auditing", () => {
-  it("accepts configured chat and admin origins while retaining authentication, CSRF and role checks", async () => {
+  it("accepts configured chat and CORS origins while retaining authentication, CSRF and role checks", async () => {
     const f = await fixture(),
       admin = await f.guest(true, "ADMIN");
-    f.env.ADMIN_ORIGIN = adminOrigin;
+    f.env.CORS_ORIGIN = `${adminOrigin}, http://127.0.0.1:5181`;
     for (const origin of [
       f.env.WEB_ORIGIN,
       adminOrigin,
+      "http://127.0.0.1:5181",
       "http://localhost:5179",
     ]) {
       expect(
@@ -119,12 +120,13 @@ describe("staff authentication and auditing", () => {
 
   it("sends email links back to the requesting configured app", async () => {
     const f = await fixture();
-    f.env.ADMIN_ORIGIN = adminOrigin;
+    f.env.CORS_ORIGIN = `${adminOrigin}, http://127.0.0.1:5181`;
     f.env.MAILPIT_URL = "http://mailpit.test";
     const send = vi.fn(async () => new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", send);
     for (const origin of [
       adminOrigin,
+      "http://127.0.0.1:5181",
       "http://localhost:5179",
       f.env.WEB_ORIGIN,
     ]) {
@@ -160,7 +162,7 @@ describe("staff authentication and auditing", () => {
       "https://foreign.example",
     );
     expect(rejected.status).toBe(403);
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(4);
   });
 
   it.each(["ADMIN", "MODERATOR", "SUPPORT"])(
