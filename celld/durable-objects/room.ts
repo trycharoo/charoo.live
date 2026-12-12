@@ -76,6 +76,7 @@ type Call = {
   media_terminated: boolean;
 };
 type SocketState = { actor: Actor };
+const SOCKET_AUTH_TTL_MS = 5000;
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -568,7 +569,11 @@ export class Room extends DurableObject<Env> {
         "attachment.scan.finish",
         "attachment.scan.abort",
       ].includes(kind);
-      const room = await this.permit(actor, write);
+      // Presence stays outside permit(): it is authenticated above, and the
+      // permit gate's membership/open checks would fail heartbeats aimed at
+      // rooms that have just closed, marking the caller disconnected.
+      const room =
+        kind === "presence" ? this.meta() : await this.permit(actor, write);
       switch (kind) {
         case "snapshot":
           if (this.syncAsl()) {
@@ -723,9 +728,29 @@ export class Room extends DurableObject<Env> {
           });
           break;
         case "presence": {
-          const p = this.participant(u.id)!;
-          p.presence_until = Date.now() + 90000;
-          this.saveParticipant(p);
+          this.ctx.storage.transactionSync(() => {
+            const r = this.meta(),
+              p = this.participant(u.id);
+            // Presence is best-effort telemetry: a closed/expired room or a
+            // departed participant has nobody to notify, and failing here
+            // would turn the caller's heartbeat into a false disconnect.
+            if (
+              !r.purged &&
+              r.state === "OPEN" &&
+              p?.state === "JOINED" &&
+              (!r.expires_at || Date.parse(r.expires_at) > Date.now())
+            ) {
+              const now = Date.now(),
+                wasPresent = p.presence_until > now;
+              // `away` comes from a closing page: drop presence now instead of
+              // waiting for the 90 s heartbeat lease to lapse.
+              p.presence_until = input.away ? 0 : now + 90000;
+              this.saveParticipant(p);
+              // Only presence transitions notify members; steady heartbeats do not.
+              if (wasPresent === !!input.away) this.event("room.changed");
+            }
+          });
+          await this.flush();
           return null;
         }
         case "leave": {
@@ -1349,17 +1374,12 @@ export class Room extends DurableObject<Env> {
         pos?.id || null,
       ),
       next = rows.length === 50 ? cursor(rows.at(-1)!) : null,
-      resultRows = [],
-      names = new Map<string, string>();
+      resultRows = [];
     const reactions = this.rows("SELECT * FROM charoo_reactions"),
-      readers = this.people();
+      readers = this.people(),
+      lookup = this.senderLookup(actor, r);
     for (const m of rows.reverse()) {
-      if (
-        m.sender_id !== actor.userId &&
-        (await blocked(this.env, actor.userId, m.sender_id))
-      )
-        continue;
-      const sender = await this.sender(actor, r, m.sender_id, names);
+      if (await lookup.hidden(m.sender_id)) continue;
       const grouped: Record<string, string[]> = {};
       for (const x of reactions)
         if (x.message_id === m.id) (grouped[x.emoji] ??= []).push(x.user_id);
@@ -1367,12 +1387,12 @@ export class Room extends DurableObject<Env> {
         id: m.id,
         roomId: r.id,
         senderId: m.sender_id,
-        name: sender,
+        name: await lookup.name(m.sender_id),
         text: await decrypt(m.ciphertext, this.env.MESSAGE_KEY, r.id),
         createdAt: m.created_at,
         clientMessageId: m.client_message_id,
         replyTo: m.reply_to,
-        replyPreview: await this.replyPreview(actor, r, m.reply_to, names),
+        replyPreview: await this.replyPreview(actor, r, m.reply_to, lookup),
         attachmentId: m.attachment_id,
         reactions: grouped,
         readBy: ["STRANGER", "PRIVATE", "CONTACT"].includes(r.type)
@@ -1390,35 +1410,64 @@ export class Room extends DurableObject<Env> {
     await this.permit(actor);
     return { messages: resultRows, next };
   }
-  private async sender(
-    actor: Actor,
-    r: RoomRecord,
-    senderId: string,
-    cache: Map<string, string>,
-  ) {
-    const hit = cache.get(senderId);
-    if (hit !== undefined) return hit;
-    const raw = await first(this.env, "SELECT * FROM users WHERE id=?", [
-      senderId,
-    ]);
-    let name = r.type === "STRANGER" ? "Stranger" : "Former member";
-    if (raw) {
-      const u = { ...raw, profile: JSON.parse(raw.profile) };
-      name = this.displayName(
-        r,
-        actor,
-        u,
-        r.type === "STRANGER" && (await this.aslVisible(actor, u, true)),
-      );
-    }
-    cache.set(senderId, name);
-    return name;
+  // One history page repeats the same few senders; memoize their D1 lookups
+  // for the duration of a single request so a page costs O(senders), not
+  // O(messages), D1 reads. Nothing is retained across requests.
+  private senderLookup(actor: Actor, room: RoomRecord) {
+    const hidden = new Map<string, Promise<boolean>>(),
+      names = new Map<string, Promise<string>>();
+    return {
+      hidden: (senderId: string) => {
+        if (senderId === actor.userId) return Promise.resolve(false);
+        let v = hidden.get(senderId);
+        if (!v)
+          hidden.set(senderId, (v = blocked(this.env, actor.userId, senderId)));
+        return v;
+      },
+      // The name a sender is shown under: "Stranger" in a quick chat until
+      // ASL unlocks (PD-03), their display name elsewhere.
+      name: (senderId: string) => {
+        let v = names.get(senderId);
+        if (!v)
+          names.set(
+            senderId,
+            (v = (async () => {
+              // Group rooms need only the display name; quick chat also needs
+              // the profile to decide whether ASL visibility lets it show.
+              if (room.type !== "STRANGER")
+                return (
+                  (
+                    await first<{ display_name: string }>(
+                      this.env,
+                      "SELECT display_name FROM users WHERE id=?",
+                      [senderId],
+                    )
+                  )?.display_name || "Former member"
+                );
+              const raw = await first(
+                this.env,
+                "SELECT * FROM users WHERE id=?",
+                [senderId],
+              );
+              if (!raw) return "Stranger";
+              const u = { ...raw, profile: JSON.parse(raw.profile) };
+              return this.displayName(
+                room,
+                actor,
+                u,
+                await this.aslVisible(actor, u, true),
+              );
+            })()),
+          );
+        return v;
+      },
+    };
   }
   private async replyPreview(
     actor: Actor,
     room: RoomRecord,
     replyTo: string | null,
-    names: Map<string, string>,
+    lookup = this.senderLookup(actor, room),
   ) {
     if (!replyTo) return null;
     const target = this.rows(
@@ -1426,15 +1475,11 @@ export class Room extends DurableObject<Env> {
       replyTo,
     )[0];
     if (!target) return null;
-    if (
-      target.sender_id !== actor.userId &&
-      (await blocked(this.env, actor.userId, target.sender_id))
-    )
-      return null;
+    if (await lookup.hidden(target.sender_id)) return null;
     const name =
       room.type === "STRANGER" && target.sender_id === actor.userId
         ? "You"
-        : await this.sender(actor, room, target.sender_id, names);
+        : await lookup.name(target.sender_id);
     return {
       id: target.id,
       senderId: target.sender_id,
@@ -1781,18 +1826,36 @@ export class Room extends DurableObject<Env> {
     if (item.kind === "audit") await runAudit(this.env, id, b, this.meta().id);
     this.ctx.storage.sql.exec("DELETE FROM charoo_outbox WHERE id=?", id);
   }
+  // Successful socket authorizations are reused for a few seconds so a burst
+  // of events does not repeat the same session/user/block/settings D1 reads
+  // for every socket on every event. Local membership is still checked for
+  // each event; the 30-second alarm and every HTTP read re-authorize fully.
+  private socketAuth = new Map<string, number>();
+  private async socketPermit(actor: Actor) {
+    const key = `${actor.userId}:${actor.sessionHash}`,
+      now = Date.now();
+    if ((this.socketAuth.get(key) || 0) > now) {
+      this.membership(actor.userId);
+      return;
+    }
+    this.socketAuth.delete(key);
+    await this.permit(actor);
+    if (this.socketAuth.size > 256) this.socketAuth.clear();
+    this.socketAuth.set(key, now + SOCKET_AUTH_TTL_MS);
+  }
   private async broadcast(event: any) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const { actor } = ws.deserializeAttachment() as SocketState;
-        await authenticate(this.env, actor);
-        if (event.type !== "room.closed") await this.permit(actor);
-        else
+        if (event.type !== "room.closed") await this.socketPermit(actor);
+        else {
+          await authenticate(this.env, actor);
           requireThat(
             this.participant(actor.userId)?.state === "JOINED",
             403,
             "Conversation unavailable",
           );
+        }
         if (
           event.type === "typing" &&
           (await blocked(this.env, actor.userId, event.payload.userId))
@@ -1833,14 +1896,16 @@ export class Room extends DurableObject<Env> {
           .object({ type: z.enum(["typing", "ping"]) })
           .parse(JSON.parse(message as string)),
         { actor } = ws.deserializeAttachment() as SocketState;
+      const limits = hub(this.env, actor.userId);
+      // Rate limits run before authorization so excess events cost no D1
+      // reads. Over-limit events are dropped; the socket stays open so a fast
+      // typist does not lose live updates for the conversation.
+      if (!(await limits.limit("socket:event", 100, 60))) return;
+      if (input.type === "typing" && !(await limits.limit("typing", 2, 2)))
+        return;
       await this.permit(actor, input.type === "typing");
-      requireThat(
-        await hub(this.env, actor.userId).limit("socket:event", 100, 60),
-        429,
-        "Too many events",
-      );
       if (input.type === "ping") sendSocket(ws, { type: "pong" });
-      else if (await hub(this.env, actor.userId).limit("typing", 2, 2))
+      else
         await this.broadcast({
           type: "typing",
           roomId: this.meta().id,
@@ -1924,6 +1989,7 @@ export class Room extends DurableObject<Env> {
         this.changed();
       }
     });
+    this.socketAuth.clear();
     for (const ws of this.ctx.getWebSockets())
       try {
         await this.permit((ws.deserializeAttachment() as SocketState).actor);

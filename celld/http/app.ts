@@ -137,6 +137,8 @@ app.post(
     z.object({
       status: z.enum(["Offline", "Online", "Available Tonight"]),
       heartbeat: z.boolean().default(false),
+      // Sent by a closing page: mark the user away in `roomId` immediately.
+      leaving: z.boolean().default(false),
       roomId: z
         .string()
         .uuid()
@@ -148,13 +150,18 @@ app.post(
     const a = actor(c),
       input = c.get("input");
     const p = unwrap(await hub(c.env, a.userId).setPresence(a, input));
-    if (input.status === "Offline")
+    // Offline users and closing pages cannot keep searching; free the
+    // queue slot now. Either case also marks the user away in their room
+    // (a closing offline page previously skipped the room update).
+    if (input.status === "Offline" || input.leaving)
       unwrap(await c.env.MATCHER.getByName("charoo").cancel(a));
-    else {
-      await c.env.MATCHER.getByName("charoo").heartbeat(a.userId);
-      if (input.roomId)
-        unwrap(await roomStub(c.env, input.roomId).command(a, "presence", {}));
-    }
+    else await c.env.MATCHER.getByName("charoo").heartbeat(a.userId);
+    if (input.roomId)
+      unwrap(
+        await roomStub(c.env, input.roomId).command(a, "presence", {
+          away: input.leaving || input.status === "Offline",
+        }),
+      );
     return c.json(p);
   },
 );

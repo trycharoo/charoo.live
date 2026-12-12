@@ -1,4 +1,5 @@
 // The interface keeps UI events stable while each authority owns its socket.
+const RESUME_PONG_TIMEOUT_MS = 5000;
 export class Realtime {
   readyState: number = WebSocket.CONNECTING;
   onopen: (() => void) | null = null;
@@ -7,6 +8,7 @@ export class Realtime {
   onmessage: ((event: { data: string }) => void) | null = null;
   private sockets = new Map<string, WebSocket>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private pongTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private attempts = new Map<string, number>();
   private desired = new Map<string, string>();
   private stopped = false;
@@ -43,10 +45,15 @@ export class Realtime {
       if (recovered && key === "discovery")
         this.emit({ type: "discovery.changed" });
     };
-    socket.onmessage = (event) =>
+    socket.onmessage = (event) => {
+      clearTimeout(this.pongTimers.get(key));
+      this.pongTimers.delete(key);
       this.onmessage?.({ data: String(event.data) });
+    };
     socket.onerror = () => socket.close();
     socket.onclose = (event) => {
+      clearTimeout(this.pongTimers.get(key));
+      this.pongTimers.delete(key);
       if (
         this.sockets.get(key) !== socket ||
         this.stopped ||
@@ -80,6 +87,8 @@ export class Realtime {
     this.desired.delete(key);
     clearTimeout(this.timers.get(key));
     this.timers.delete(key);
+    clearTimeout(this.pongTimers.get(key));
+    this.pongTimers.delete(key);
     this.sockets.get(key)?.close();
     this.sockets.delete(key);
   }
@@ -108,10 +117,49 @@ export class Realtime {
         socket.send(JSON.stringify({ type: "typing" }));
     }
   }
+  // Called when the page becomes visible again. Suspended mobile pages and
+  // PWAs can return with dead sockets or long backoff timers pending:
+  // reconnect closed sockets now, and ping open ones. An open socket that
+  // answers with nothing within the pong deadline is a zombie half-open
+  // connection (nothing will ever arrive on it), so close it into the
+  // normal reconnect path instead of waiting for TCP to notice.
+  resume() {
+    if (this.stopped) return;
+    for (const key of this.desired.keys()) {
+      const socket = this.sockets.get(key);
+      if (socket?.readyState === WebSocket.OPEN) {
+        try {
+          socket.send(JSON.stringify({ type: "ping" }));
+        } catch {
+          socket.close();
+          continue;
+        }
+        clearTimeout(this.pongTimers.get(key));
+        this.pongTimers.set(
+          key,
+          setTimeout(() => {
+            this.pongTimers.delete(key);
+            if (
+              this.sockets.get(key) === socket &&
+              socket.readyState === WebSocket.OPEN
+            )
+              socket.close();
+          }, RESUME_PONG_TIMEOUT_MS),
+        );
+        continue;
+      }
+      if (socket?.readyState === WebSocket.CONNECTING) continue;
+      clearTimeout(this.timers.get(key));
+      this.timers.delete(key);
+      this.connect(key);
+    }
+  }
   close() {
     this.stopped = true;
     this.readyState = WebSocket.CLOSED;
     clearInterval(this.ping);
+    for (const timer of this.pongTimers.values()) clearTimeout(timer);
+    this.pongTimers.clear();
     for (const key of [...this.desired.keys()]) this.remove(key);
   }
 }

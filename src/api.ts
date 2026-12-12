@@ -15,6 +15,19 @@ export function randomUUID(): string {
 
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+// Rate limits, outages and network failures are temporary; they must not be
+// treated as losing access to a conversation.
+export const isTransientError = (error: unknown) =>
+  !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
 export async function api<T = any>(
   path: string,
   method = "GET",
@@ -27,10 +40,12 @@ export async function api<T = any>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const result = await response
+    const result = (await response
       .json()
-      .catch(() => ({ error: "Unable to connect" }));
-    throw new Error(result.error || "Request failed");
+      .catch(() => ({ error: "Unable to connect" }))) as { error?: string };
+    throw new ApiError(result.error || "Request failed", response.status);
   }
-  return response.status === 204 ? (undefined as T) : response.json();
+  return response.status === 204
+    ? (undefined as T)
+    : (response.json() as Promise<T>);
 }
