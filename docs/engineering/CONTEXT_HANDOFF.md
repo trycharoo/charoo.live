@@ -10,6 +10,12 @@ Updated **2026-12-11** after consolidating onto a single Cloudflare-only `wrangl
 | Production target | `charoo-live`, `https://chat.charoo.live` (`wrangler.jsonc`, dashboard-managed custom domain) |
 | Decisions | [ADR-03](ARCHITECTURE_DECISIONS.md#adr-03-single-cloudflare-wranglerjsonc-dashboard-git-deployment-and-local-wrangler-dev) |
 
+## Chat traffic shaping (ADR-05)
+
+- **2026-12-12**, workspace `lome`, branch `dJangg0/prod-chat-rate-limit-error`, base `main` (`2caac9f`). Trigger: rapid quick-chat sending in production hit the per-IP 180/min HTTP limit and closed the chat; D1 metrics showed ~8k reads/min during the burst.
+- Changed: client refresh coalescing, conditional read receipts, typing throttle (1/3 s), status-aware `ApiError` so 429/5xx/network keep the chat open; Room DO limits before authorization, dropped (not socket-closing) excess events, per-request history lookup memoization, 5 s socket-auth reuse for broadcasts. No migration/config change; FR-05 message semantics unchanged.
+- PASS locally: `pnpm typecheck`, `pnpm test` (147), `pnpm test:native` (workerd + 53 browser specs), `pnpm build`. Not done: deploy, production retest, post-deploy D1 metrics comparison.
+
 ## Fork integration: dJangg0/charoo.live main into trycharoo/charoo.live main (PR #17)
 
 - **2026-12-11**, branch `resolve/pr-17-into-main`, base `main` (`6cce93b`), merging fork `main` (`5e62d8b`; commits `31c7b88`, `5e62d8b`).
