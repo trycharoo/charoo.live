@@ -58,7 +58,12 @@ import {
   type Settings as AppSettings,
   type Profile,
 } from "@charoo/contracts";
-import { api, setCsrf, getCsrf, randomUUID } from "./api";
+import { api, setCsrf, getCsrf, randomUUID, isTransientError } from "./api";
+// Chat traffic shaping: keep realtime chat well under the per-IP HTTP limit.
+const REFRESH_BATCH_MS = 150;
+const REFRESH_RETRY_MS = 5000;
+const TYPING_SEND_INTERVAL_MS = 3000;
+const TYPING_DISPLAY_MS = 4500;
 const VideoCall = lazy(() =>
   import("./Call").then((m) => ({ default: m.VideoCall })),
 );
@@ -302,7 +307,16 @@ export function App() {
     ),
     chatEnd = useRef<HTMLDivElement>(null),
     shareLinkInput = useRef<HTMLInputElement>(null),
-    typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
+    typingSentAt = useRef(0),
+    refreshes = useRef(
+      new Map<
+        string,
+        { promise: Promise<void>; again: boolean; loading: boolean }
+      >(),
+    ),
+    refreshRetry = useRef<ReturnType<typeof setTimeout> | null>(null),
+    readMarked = useRef(new Map<string, string>());
   activeRef.current = active;
   userRef.current = user;
   statusRef.current = status;
@@ -398,23 +412,60 @@ export function App() {
       ),
     );
   }
-  async function refreshChat(roomId?: string) {
-    const room = roomId ? { id: roomId } : activeRef.current;
-    if (!room) return;
+  // Many triggers (socket events, own sends, read receipts, polling) ask for a
+  // refresh at once. Collapse them: one load per room in flight, plus at most
+  // one follow-up load if more requests arrived while it ran.
+  function refreshChat(roomId?: string): Promise<void> {
+    const id = roomId || activeRef.current?.id;
+    if (!id) return Promise.resolve();
+    const running = refreshes.current.get(id);
+    if (running) {
+      // A load that has not started yet will already see the latest state.
+      if (running.loading) running.again = true;
+      return running.promise;
+    }
+    const entry = { again: false, loading: false, promise: Promise.resolve() };
+    entry.promise = (async () => {
+      try {
+        await new Promise((resolve) => setTimeout(resolve, REFRESH_BATCH_MS));
+        entry.loading = true;
+        do {
+          entry.again = false;
+          await loadChat(id);
+        } while (entry.again && activeRef.current?.id === id);
+      } finally {
+        refreshes.current.delete(id);
+      }
+    })();
+    refreshes.current.set(id, entry);
+    return entry.promise;
+  }
+  async function loadChat(roomId: string) {
+    const room =
+      activeRef.current?.id === roomId ? activeRef.current : { id: roomId };
     try {
       const [data, meta] = await Promise.all([
-        api(`/rooms/${room.id}/messages`),
-        api(`/rooms/${room.id}`),
+        api(`/rooms/${roomId}/messages`),
+        api(`/rooms/${roomId}`),
       ]);
-      reconcilePending(room.id, data.messages);
-      if (activeRef.current?.id !== room.id) return;
+      reconcilePending(roomId, data.messages);
+      if (activeRef.current?.id !== roomId) return;
       setMessages(data.messages);
       setMessageNext(data.next);
       setActive(meta);
-      await api(`/rooms/${room.id}/read`, "POST", {});
+      await markRead(roomId, data.messages);
     } catch (e) {
-      if (activeRef.current?.id !== room.id) return;
+      if (activeRef.current?.id !== roomId) return;
       const message = (e as Error).message;
+      if (isTransientError(e)) {
+        // Keep the conversation open; try again once things calm down.
+        if (!refreshRetry.current)
+          refreshRetry.current = setTimeout(() => {
+            refreshRetry.current = null;
+            if (activeRef.current?.id === roomId) void refreshChat(roomId);
+          }, REFRESH_RETRY_MS);
+        return;
+      }
       setActive(null);
       activeRef.current = null;
       if (/removed from this room/i.test(message)) {
@@ -426,6 +477,20 @@ export function App() {
       } else {
         notify(message, true);
       }
+    }
+  }
+  // Only send a read receipt when someone else's newer message is unread.
+  async function markRead(roomId: string, list: any[]) {
+    const me = userRef.current?.id;
+    const latest = [...list].reverse().find((m) => m.senderId !== me);
+    if (!latest || (me && latest.readBy?.includes(me))) return;
+    if (readMarked.current.get(roomId) === latest.id) return;
+    readMarked.current.set(roomId, latest.id);
+    try {
+      await api(`/rooms/${roomId}/read`, "POST", {});
+    } catch (e) {
+      readMarked.current.delete(roomId);
+      if (!isTransientError(e)) throw e;
     }
   }
   async function heartbeat() {
@@ -705,12 +770,12 @@ export function App() {
       const ack = acks.current.get(event.payload.clientMessageId);
       if (ack) ack.resolve();
     }
-    if (event.type === "read" && event.roomId === activeRef.current?.id)
-      api(`/rooms/${event.roomId}/messages`)
-        .then((r) => {
-          if (activeRef.current?.id === event.roomId) setMessages(r.messages);
-        })
-        .catch(() => {});
+    if (
+      event.type === "read" &&
+      event.roomId === activeRef.current?.id &&
+      event.payload?.userId !== userRef.current?.id
+    )
+      void refreshChat(event.roomId);
     if (event.type === "matched")
       background(async () => {
         await openRoom(event.payload.roomId);
@@ -848,7 +913,10 @@ export function App() {
     ) {
       setTyping(true);
       if (typingTimer.current) clearTimeout(typingTimer.current);
-      typingTimer.current = setTimeout(() => setTyping(false), 2500);
+      typingTimer.current = setTimeout(
+        () => setTyping(false),
+        TYPING_DISPLAY_MS,
+      );
     }
     if (event.type === "session.revoked") {
       setUser(null);
@@ -2762,13 +2830,20 @@ export function App() {
                       value={draft}
                       onChange={(e) => {
                         setDraft(e.target.value);
-                        if (ws.current?.readyState === 1)
+                        const now = Date.now();
+                        if (
+                          ws.current?.readyState === 1 &&
+                          e.target.value &&
+                          now - typingSentAt.current >= TYPING_SEND_INTERVAL_MS
+                        ) {
+                          typingSentAt.current = now;
                           ws.current.send(
                             JSON.stringify({
                               type: "typing",
                               roomId: active.id,
                             }),
                           );
+                        }
                       }}
                     />
                     <button
