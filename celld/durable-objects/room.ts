@@ -564,7 +564,11 @@ export class Room extends DurableObject<Env> {
         "attachment.scan.finish",
         "attachment.scan.abort",
       ].includes(kind);
-      const room = await this.permit(actor, write);
+      // Presence stays outside permit(): it is authenticated above, and the
+      // permit gate's membership/open checks would fail heartbeats aimed at
+      // rooms that have just closed, marking the caller disconnected.
+      const room =
+        kind === "presence" ? this.meta() : await this.permit(actor, write);
       switch (kind) {
         case "snapshot":
           if (this.syncAsl()) {
@@ -769,9 +773,29 @@ export class Room extends DurableObject<Env> {
           });
           break;
         case "presence": {
-          const p = this.participant(u.id)!;
-          p.presence_until = Date.now() + 90000;
-          this.saveParticipant(p);
+          this.ctx.storage.transactionSync(() => {
+            const r = this.meta(),
+              p = this.participant(u.id);
+            // Presence is best-effort telemetry: a closed/expired room or a
+            // departed participant has nobody to notify, and failing here
+            // would turn the caller's heartbeat into a false disconnect.
+            if (
+              !r.purged &&
+              r.state === "OPEN" &&
+              p?.state === "JOINED" &&
+              (!r.expires_at || Date.parse(r.expires_at) > Date.now())
+            ) {
+              const now = Date.now(),
+                wasPresent = p.presence_until > now;
+              // `away` comes from a closing page: drop presence now instead of
+              // waiting for the 90 s heartbeat lease to lapse.
+              p.presence_until = input.away ? 0 : now + 90000;
+              this.saveParticipant(p);
+              // Only presence transitions notify members; steady heartbeats do not.
+              if (wasPresent === !!input.away) this.event("room.changed");
+            }
+          });
+          await this.flush();
           return null;
         }
         case "leave": {

@@ -10,6 +10,13 @@ Updated **2026-12-11** after consolidating onto a single Cloudflare-only `wrangl
 | Production target | `charoo-live`, `https://chat.charoo.live` (`wrangler.jsonc`, dashboard-managed custom domain) |
 | Decisions | [ADR-03](ARCHITECTURE_DECISIONS.md#adr-03-single-cloudflare-wranglerjsonc-dashboard-git-deployment-and-local-wrangler-dev) |
 
+## Quick-chat connecting state and partner presence (FR-06)
+
+- **2026-12-13**, same workspace/branch; PR #19 (traffic shaping) still open at time of writing, so these changes are uncommitted.
+- Changed: AppCoordinator delivers the `matched` event inline after room initialization; `/api/presence` accepts `leaving` (room presence away + match queue cancel); Room presence emits `room.changed` only on away/back transitions. Client: "Connecting" match state with deduplicated, parallel room load; visibility/pageshow resume (`Realtime.resume()`, heartbeat, refresh); `pagehide` keepalive leaving signal; "Stranger is away" notice; quick-chat heartbeat refreshes presence. Push notifications deferred.
+- PASS locally: typecheck, `pnpm test` (150), `pnpm test:native` (56 browser specs). Not verified on real mobile/PWA devices.
+- **2026-12-13 review fixes (uncommitted, same branch):** `connectMatch` retries transient room-load failures while Connecting stays up and surfaces a final failure once via toast (previously the search-poll path failed silently and stranded the match); `Realtime.resume()` closes an open socket that does not answer the resume ping within 5 s (zombie half-open connections previously waited for TCP); Room `presence` is best-effort (no-op on closed/expired rooms or departed participants, exempt from the `permit()` gate) so heartbeats cannot false-disconnect; `/api/presence` marks a closing **offline** user away in their room; refresh-retry timers are per-room; typing throttle resets on room load. New tests: `tests/realtime-resume.test.ts`, two cases in `tests/quick-chat-presence.test.ts` (offline-leaving, heartbeat-after-close), two browser scenarios in `tests/browser/random-chat.spec.ts` (transient retry, persistent-failure toast). PASS: typecheck, `pnpm test` (155), `pnpm test:native` (58 browser specs). `tests/quick-chat-presence.test.ts` and `tests/realtime-resume.test.ts` are untracked — add them when committing. Per-room retry-timer and typing-reset paths have no dedicated automated test (mechanisms mirror tested patterns); real-device suspension/pagehide still unverified.
+
 ## Chat traffic shaping (ADR-05)
 
 - **2026-12-12**, workspace `lome`, branch `dJangg0/prod-chat-rate-limit-error`, base `main` (`2caac9f`). Trigger: rapid quick-chat sending in production hit the per-IP 180/min HTTP limit and closed the chat; D1 metrics showed ~8k reads/min during the burst.
