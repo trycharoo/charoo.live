@@ -123,7 +123,7 @@ These are existing findings, not newly discovered issues or authorized fixes. Fo
 | [IMP-09](../IMPLEMENTATION_REVIEW.md#imp-09) | P2 / resolved | Celld wrapper removed; `dev.ts` and Vite both use merged `WORKER_PORT` — AD-04 | Verified `pnpm dev:worker` listens on file-configured `WORKER_PORT` (`18789`) against isolated `.dev.vars`. |
 | [IMP-10](../IMPLEMENTATION_REVIEW.md#imp-10) | P2 / resolved | Unchecked port reuse removed; `pnpm dev:worker` launches `wrangler dev` directly — AD-04 | Verified `dev.ts` launches `wrangler dev` with rebased `--var WEB_ORIGIN` and validated `.dev.vars`. |
 | [IMP-11](../IMPLEMENTATION_REVIEW.md#imp-11) | P2 / resolved | Clean `workerd` development migration uses `DB.batch` instead of multiline `DB.exec` — BE-07, AD-04 | Verified in `tests/env.test.ts` (asserts `exec` not called, 5 `batch` calls) and clean `wrangler dev --local` smoke on fresh persist dir. |
-| [GAP-01](../IMPLEMENTATION_REVIEW.md#gap-01) | Deferred / NOT IMPLEMENTED | Reconnect creation and acceptance deliberately unavailable — FR-06 | Historical valid-archive fixture returned intentional 402; disabled UI source present. Resolve checkout/product rules before implementing. |
+| [GAP-01](../IMPLEMENTATION_REVIEW.md#gap-01) | Resolved (PD-02) / PARTIAL verification | Free reconnect create and accept after Next — FR-06 | Domain tests pass for create, accept, decline-resend, expiry and the user who pressed Next. Not yet verified in workerd, the browser or production. |
 
 ## Verification gates and evidence log
 

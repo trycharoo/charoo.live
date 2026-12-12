@@ -100,11 +100,11 @@ This finding predates the present audit and was **not rerun here**. It does not 
 
 ## GAP-01
 
-**Deferred feature, not a runtime defect — Reconnect is not implemented.** Requirement: FR-06.
+**Resolved 2026-12-13 — reconnect is free.** Requirement: FR-06; decision: [PD-02](engineering/ARCHITECTURE_DECISIONS.md#pd-02-reconnect-is-free-and-consent-based).
 
-The [creation](../celld/durable-objects/app.ts#L435) and [acceptance](../celld/durable-objects/app.ts#L505) branches deliberately return 402 because checkout is unavailable. The [browser button](../src/App.tsx#L2023) is deliberately disabled. A valid archive and the current zero price do not enable a free path.
+Originally, the creation and acceptance branches deliberately returned 402 because checkout did not exist, and the browser button was disabled. The product owner then decided to ship reconnect without payment. The `social.create` and `social.respond` commands in [app.ts](../celld/durable-objects/app.ts) now accept `RECONNECT` when the requester has a valid quick-chat archive. A request can be sent only within the 24-hour window. Once sent, it does not expire; it stays pending until the peer answers or the sender cancels it from "Sent reconnect requests". A request declined within the same archive window cannot be re-sent. Accepting the request creates a private room for both users. In the UI, the "Past quick chats" rows let a user send a request and show its pending, accepted or declined state. Incoming requests can be accepted or declined from Chats or Connections.
 
-**Evidence:** an isolated fixture with a valid archive and verified accounts received the expected hard-coded 402. The SRS previously overstated this as working relationship functionality. Mark it NOT IMPLEMENTED; paid/free checkout rules need an explicit product decision before implementation. Do not treat the intentional disabled button as an accidental regression.
+**Evidence:** `tests/domain.test.ts` covers creating a request after Next, the 404 for the user who pressed Next, pending-request deduplication, a request with no deadline that can still be accepted two days later, cancellation (only by the sender, not after an answer, and resending allowed afterwards), acceptance into an authorized private room, the 409 for resending after a decline, and the 404 after the archive window ends.
 
 ## Verification and review limits
 

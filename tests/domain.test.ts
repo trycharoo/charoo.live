@@ -521,6 +521,227 @@ describe("Durable authorities and coordination", () => {
     );
     expect((await roomStub(f.env, roomId).authorize(b.actor)).ok).toBe(false);
   });
+  it("lets the partner left behind by Next send a reconnect that waits for the peer's decision", async () => {
+    const f = await fixture(),
+      a = await f.guest(true),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    // a hits Next: b (left behind) receives an archive of a.
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    // The user who pressed Next has no archive of b, so cannot reconnect.
+    expect(
+      await f.app.command(a.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: b.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 404 });
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    const stored: any = await f.db
+      .prepare("SELECT expires_at,state FROM social_requests WHERE id=?")
+      .bind(req.id)
+      .first();
+    expect(stored.state).toBe("PENDING");
+    // A sent reconnect waits for the peer's decision; it has no deadline.
+    expect(stored.expires_at).toBe("9999-12-31T23:59:59.999Z");
+    // Duplicate sends collapse into the same pending request.
+    expect(
+      unwrap(
+        await f.app.command(b.actor, "social.create", {
+          kind: "RECONNECT",
+          targetId: a.actor.userId,
+        }),
+      ).id,
+    ).toBe(req.id);
+    // The 24-hour archive window ending does not withdraw a pending request.
+    await f.db
+      .prepare("UPDATE quick_chat_archives SET expires_at=?")
+      .bind(iso(Date.now() - 1000))
+      .run();
+    // Two days later (past the old 24-hour limit) the peer can still accept.
+    const later = Date.now() + 2 * 86400000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => later);
+    let accepted: any;
+    try {
+      accepted = unwrap(
+        await f.app.command(a.actor, "social.respond", {
+          id: req.id,
+          accept: true,
+        }),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(accepted.roomId).toBeTruthy();
+    expect((await roomStub(f.env, accepted.roomId).authorize(b.actor)).ok).toBe(
+      true,
+    );
+    expect((await roomStub(f.env, accepted.roomId).authorize(a.actor)).ok).toBe(
+      true,
+    );
+  });
+  it("lets only the sender cancel a pending reconnect, which the receiver can no longer accept", async () => {
+    const f = await fixture(),
+      a = await f.guest(true),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    // The receiver cannot cancel someone else's request.
+    expect(
+      await f.app.command(a.actor, "social.cancel", { id: req.id }),
+    ).toMatchObject({ ok: false, status: 404 });
+    unwrap(await f.app.command(b.actor, "social.cancel", { id: req.id }));
+    // Cancelling twice is harmless.
+    unwrap(await f.app.command(b.actor, "social.cancel", { id: req.id }));
+    expect(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: true,
+      }),
+    ).toMatchObject({ ok: false, status: 404 });
+    // A cancel is not a decline: the sender may ask again in the window.
+    const again = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    expect(again.id).not.toBe(req.id);
+    // An answered request can no longer be cancelled.
+    unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: again.id,
+        accept: true,
+      }),
+    );
+    expect(
+      await f.app.command(b.actor, "social.cancel", { id: again.id }),
+    ).toMatchObject({ ok: false, status: 409 });
+  });
+  it("does not let a declined or expired reconnect be re-sent", async () => {
+    const f = await fixture(),
+      a = await f.guest(true),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: false,
+      }),
+    );
+    expect(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 409 });
+    await f.db
+      .prepare("UPDATE quick_chat_archives SET expires_at=?")
+      .bind(iso(Date.now() - 1000))
+      .run();
+    expect(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 404 });
+  });
+  it("does not duplicate an accepted reconnect, and a block cancels rather than declines a pending one", async () => {
+    const f = await fixture(),
+      a = await f.guest(true),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const ask = () =>
+      f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      });
+    const first = unwrap(await ask());
+    unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: first.id,
+        accept: true,
+      }),
+    );
+    await f.drain();
+    expect(await ask()).toMatchObject({ ok: false, status: 409 });
+    // A fresh pair: a block cancels the pending request instead of declining it.
+    const c = await f.guest(true),
+      d = await f.guest(true);
+    await matcher.match(c.actor);
+    const second = unwrap(await matcher.match(d.actor));
+    if (!("roomId" in second)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, second.roomId).command(c.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const pending = unwrap(
+      await f.app.command(d.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: c.actor.userId,
+      }),
+    );
+    unwrap(
+      await f.app.command(c.actor, "block", { targetId: d.actor.userId }),
+    );
+    const row = await f.db
+      .prepare("SELECT state FROM social_requests WHERE id=?")
+      .bind(pending.id)
+      .first();
+    expect((row as any)?.state).toBe("CANCELLED");
+  });
   it("rejects expired access before sweeping and purges encrypted content afterwards", async () => {
     const f = await fixture(),
       a = await f.guest(),

@@ -40,7 +40,7 @@ Charoo provides temporary conversations, shared rooms and persistent contacts. P
 | [IMP-09](./docs/IMPLEMENTATION_REVIEW.md#imp-09) | P2 / resolved              | Celld wrapper removed; `dev.ts` and Vite both resolve `WORKER_PORT` from merged environment.                       | AD-04               |
 | [IMP-10](./docs/IMPLEMENTATION_REVIEW.md#imp-10) | P2 / resolved              | Unchecked healthy-port reuse removed; `pnpm dev:worker` starts `wrangler dev` directly with current bindings.        | AD-04               |
 | [IMP-11](./docs/IMPLEMENTATION_REVIEW.md#imp-11) | P2 / resolved              | Development `ensureSchema` executes migrations via `DB.batch` instead of multiline `DB.exec`.                        | BE-07, AD-04        |
-| [GAP-01](./docs/IMPLEMENTATION_REVIEW.md#gap-01) | NOT IMPLEMENTED / deferred | Reconnect creation/acceptance are deliberately rejected and the UI is disabled; it is not a working current feature. | FR-06               |
+| [GAP-01](./docs/IMPLEMENTATION_REVIEW.md#gap-01) | resolved (free reconnect)  | Reconnect is free: the partner left behind by Next can send a request within the 24-hour archive window; it stays pending until the peer accepts or declines. | FR-06               |
 
 The existing 72-test suite passed. The new local reproductions confirm failures it does not cover. These results do not establish production exploit activity or a complete audit. Provider behavior was checked with a local contract-validating substitute, not a real provider account.
 

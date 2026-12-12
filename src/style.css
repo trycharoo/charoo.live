@@ -4597,6 +4597,12 @@ h3 {
   color: var(--muted);
   font-size: 11px;
 }
+.reconnect-notice-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
 .conversation-list {
   border-radius: 4px;
   overflow: hidden;

@@ -3,6 +3,7 @@ import { fixture } from "./runtime";
 import { app } from "../celld/http/app";
 import { trustedOrigin } from "../celld/http/context";
 import { iso, roomStub } from "../celld/shared/data";
+import { unwrap } from "../celld/shared/errors";
 const origin = "http://localhost:5173";
 afterEach(() => vi.unstubAllGlobals());
 async function request(
@@ -717,5 +718,50 @@ describe("HTTP API", () => {
       f.env,
     );
     expect(crossPreview.status).toBe(403);
+  });
+  it("exposes sent reconnects, per-archive reconnect state and sender-only cancel over HTTP", async () => {
+    const f = await fixture(),
+      a = await f.guest(true),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match: any = (await matcher.match(b.actor)) as any;
+    const roomId = match.value.roomId;
+    unwrap(
+      await roomStub(f.env, roomId).command(a.actor, "leave", { next: true }),
+    );
+    await f.drain();
+    const history = async () =>
+      (await (
+        await request(f, "/quick-chat-history", "GET", undefined, b)
+      ).json()) as any[];
+    expect((await history())[0].reconnect_state).toBeNull();
+    const sent = await request(
+      f,
+      "/requests",
+      "POST",
+      { kind: "RECONNECT", targetId: a.actor.userId },
+      b,
+    );
+    expect(sent.status).toBe(201);
+    const { id } = (await sent.json()) as { id: string };
+    expect((await history())[0].reconnect_state).toBe("PENDING");
+    expect(
+      await (await request(f, "/requests/sent", "GET", undefined, b)).json(),
+    ).toMatchObject([{ id, kind: "RECONNECT", target_id: a.actor.userId }]);
+    // Only the sender can cancel; the target sees a 404 and the request stays pending.
+    expect(
+      (await request(f, `/requests/${id}`, "DELETE", undefined, a)).status,
+    ).toBe(404);
+    expect(
+      (await request(f, `/requests/${id}`, "DELETE", undefined, b)).status,
+    ).toBe(204);
+    expect(
+      await (await request(f, "/requests/sent", "GET", undefined, b)).json(),
+    ).toEqual([]);
+    expect((await history())[0].reconnect_state).toBeNull();
+    expect(
+      await (await request(f, "/requests", "GET", undefined, a)).json(),
+    ).toEqual([]);
   });
 });
