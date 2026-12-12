@@ -1021,6 +1021,12 @@ export class AppCoordinator extends DurableObject<Env> {
         writes.push(stmt(env, "DELETE FROM app_outbox WHERE id=?", [id]));
         await env.DB.batch(writes);
         await this.ctx.storage.setAlarm(Date.now() + 1000);
+        // Tell the waiting partner now instead of after the alarm/queue hop;
+        // the durable outbox row still retries if this attempt fails.
+        if (b.matched)
+          try {
+            await this.deliverInternal(`match-event:${b.record.id}`);
+          } catch {}
         return;
       }
       case "object.delete":

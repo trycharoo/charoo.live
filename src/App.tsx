@@ -58,7 +58,24 @@ import {
   type Settings as AppSettings,
   type Profile,
 } from "@charoo/contracts";
-import { api, setCsrf, getCsrf, randomUUID } from "./api";
+import { api, setCsrf, getCsrf, randomUUID, isTransientError } from "./api";
+// Shown in random order while a quick chat is searching or connecting.
+const MATCH_PHRASES = [
+  "Connecting…",
+  "Finding the right person for you…",
+  "Almost there…",
+  "The one is coming…",
+];
+const MATCH_PHRASE_MS = 2400;
+const nextMatchPhrase = (current: number) => {
+  const pick = Math.floor(Math.random() * (MATCH_PHRASES.length - 1));
+  return pick >= current ? pick + 1 : pick;
+};
+// Chat traffic shaping: keep realtime chat well under the per-IP HTTP limit.
+const REFRESH_BATCH_MS = 150;
+const REFRESH_RETRY_MS = 5000;
+const TYPING_SEND_INTERVAL_MS = 3000;
+const TYPING_DISPLAY_MS = 4500;
 const VideoCall = lazy(() =>
   import("./Call").then((m) => ({ default: m.VideoCall })),
 );
@@ -291,6 +308,9 @@ export function App() {
     } | null>(null),
     [kickReason, setKickReason] = useState(""),
     [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  // True from the moment a quick-chat match is found until its room loads.
+  const [connecting, setConnecting] = useState(false);
+  const [matchPhrase, setMatchPhrase] = useState(0);
   const ws = useRef<Realtime | null>(null),
     activeRef = useRef<any>(null),
     userRef = useRef<User | null>(null),
@@ -302,7 +322,18 @@ export function App() {
     ),
     chatEnd = useRef<HTMLDivElement>(null),
     shareLinkInput = useRef<HTMLInputElement>(null),
-    typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
+    typingSentAt = useRef(0),
+    refreshes = useRef(
+      new Map<
+        string,
+        { promise: Promise<void>; again: boolean; loading: boolean }
+      >(),
+    ),
+    refreshRetry = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
+    connectingRun = useRef(0),
+    readMarked = useRef(new Map<string, string>()),
+    opening = useRef<{ id: string; promise: Promise<void> } | null>(null);
   activeRef.current = active;
   userRef.current = user;
   statusRef.current = status;
@@ -369,10 +400,51 @@ export function App() {
     setBlocks(bs);
     setCalls(vs);
   }
-  async function openRoom(id: string) {
+  // Concurrent callers (search poll, "matched" event, Next) share one load.
+  function openRoom(id: string): Promise<void> {
+    if (opening.current?.id === id) return opening.current.promise;
+    const promise = loadRoom(id).finally(() => {
+      if (opening.current?.promise === promise) opening.current = null;
+    });
+    opening.current = { id, promise };
+    return promise;
+  }
+  // A match was found: show "Connecting" immediately while the room loads.
+  // A failed load must not strand the match silently (the search poll's
+  // error path cannot see it once the queue is cleared): transient failures
+  // retry while Connecting stays up, and a final failure surfaces the
+  // server's message here, once, instead of throwing to each caller.
+  async function connectMatch(id: string) {
+    if (activeRef.current?.id === id) return;
+    queueStartedAt.current = null;
+    setQueue(false);
+    setConnecting(true);
+    const run = ++connectingRun.current;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await openRoom(id);
+        break;
+      } catch (e) {
+        if (connectingRun.current !== run) return;
+        if (activeRef.current?.id === id) break;
+        if (!isTransientError(e) || attempt >= 2) {
+          notify((e as Error).message, true);
+          break;
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, 800 * (attempt + 1)),
+        );
+        if (connectingRun.current !== run) return;
+      }
+    }
+    if (connectingRun.current === run) setConnecting(false);
+  }
+  async function loadRoom(id: string) {
     setMobileNav(false);
-    const room = await api(`/rooms/${id}`),
-      result = await api(`/rooms/${id}/messages`);
+    const [room, result] = await Promise.all([
+      api(`/rooms/${id}`),
+      api(`/rooms/${id}/messages`),
+    ]);
     reconcilePending(id, result.messages);
     setActive(room);
     activeRef.current = room;
@@ -383,9 +455,10 @@ export function App() {
     setDraft("");
     setReply(null);
     setTyping(false);
+    typingSentAt.current = 0;
     if (ws.current?.readyState === 1)
       ws.current.send(JSON.stringify({ type: "subscribe", roomId: id }));
-    await api(`/rooms/${id}/read`, "POST", {});
+    await markRead(id, result.messages);
   }
   function reconcilePending(roomId: string, messages: Message[]) {
     const confirmedIds = new Set(
@@ -398,23 +471,69 @@ export function App() {
       ),
     );
   }
-  async function refreshChat(roomId?: string) {
-    const room = roomId ? { id: roomId } : activeRef.current;
-    if (!room) return;
+  // Many triggers (socket events, own sends, read receipts, polling) ask for a
+  // refresh at once. Collapse them: one load per room in flight, plus at most
+  // one follow-up load if more requests arrived while it ran.
+  function refreshChat(roomId?: string): Promise<void> {
+    const id = roomId || activeRef.current?.id;
+    if (!id) return Promise.resolve();
+    const running = refreshes.current.get(id);
+    if (running) {
+      // A load that has not started yet will already see the latest state.
+      if (running.loading) running.again = true;
+      return running.promise;
+    }
+    const entry = { again: false, loading: false, promise: Promise.resolve() };
+    entry.promise = (async () => {
+      try {
+        await new Promise((resolve) => setTimeout(resolve, REFRESH_BATCH_MS));
+        entry.loading = true;
+        do {
+          entry.again = false;
+          await loadChat(id);
+        } while (entry.again && activeRef.current?.id === id);
+      } finally {
+        refreshes.current.delete(id);
+      }
+    })();
+    refreshes.current.set(id, entry);
+    return entry.promise;
+  }
+  async function loadChat(roomId: string) {
+    const room =
+      activeRef.current?.id === roomId ? activeRef.current : { id: roomId };
     try {
       const [data, meta] = await Promise.all([
-        api(`/rooms/${room.id}/messages`),
-        api(`/rooms/${room.id}`),
+        api(`/rooms/${roomId}/messages`),
+        api(`/rooms/${roomId}`),
       ]);
-      reconcilePending(room.id, data.messages);
-      if (activeRef.current?.id !== room.id) return;
+      reconcilePending(roomId, data.messages);
+      if (activeRef.current?.id !== roomId) return;
       setMessages(data.messages);
       setMessageNext(data.next);
       setActive(meta);
-      await api(`/rooms/${room.id}/read`, "POST", {});
+      await markRead(roomId, data.messages);
+      const retry = refreshRetry.current.get(roomId);
+      if (retry) {
+        clearTimeout(retry);
+        refreshRetry.current.delete(roomId);
+      }
     } catch (e) {
-      if (activeRef.current?.id !== room.id) return;
+      if (activeRef.current?.id !== roomId) return;
       const message = (e as Error).message;
+      if (isTransientError(e)) {
+        // Keep the conversation open; try again once things calm down.
+        // Tracked per room so switching rooms cannot strand this retry.
+        if (!refreshRetry.current.has(roomId))
+          refreshRetry.current.set(
+            roomId,
+            setTimeout(() => {
+              refreshRetry.current.delete(roomId);
+              if (activeRef.current?.id === roomId) void refreshChat(roomId);
+            }, REFRESH_RETRY_MS),
+          );
+        return;
+      }
       setActive(null);
       activeRef.current = null;
       if (/removed from this room/i.test(message)) {
@@ -428,6 +547,20 @@ export function App() {
       }
     }
   }
+  // Only send a read receipt when someone else's newer message is unread.
+  async function markRead(roomId: string, list: any[]) {
+    const me = userRef.current?.id;
+    const latest = [...list].reverse().find((m) => m.senderId !== me);
+    if (!latest || (me && latest.readBy?.includes(me))) return;
+    if (readMarked.current.get(roomId) === latest.id) return;
+    readMarked.current.set(roomId, latest.id);
+    try {
+      await api(`/rooms/${roomId}/read`, "POST", {});
+    } catch (e) {
+      readMarked.current.delete(roomId);
+      if (!isTransientError(e)) throw e;
+    }
+  }
   async function heartbeat() {
     if (!userRef.current) return;
     const value = await api("/presence", "POST", {
@@ -436,6 +569,8 @@ export function App() {
       heartbeat: true,
     });
     setStatus(value.status);
+    // A partner whose phone died sends nothing; re-read presence periodically.
+    if (activeRef.current?.type === "STRANGER") void refreshChat();
   }
   async function loadAdmin(searchUsers = userSearch) {
     setAdminLoading(true);
@@ -638,6 +773,56 @@ export function App() {
     return () => clearInterval(t);
   }, [user?.id, loading, joinProfilePending]);
   useEffect(() => {
+    if (!user) return;
+    // Returning to a hidden/suspended tab or PWA: catch up immediately instead
+    // of waiting for the next heartbeat, poll or reconnect backoff.
+    const resume = () => {
+      if (document.visibilityState !== "visible") return;
+      ws.current?.resume();
+      heartbeat().catch(() => setConnected(false));
+      if (activeRef.current?.type !== "STRANGER") void refreshChat();
+    };
+    // Closing or navigating away: tell the room right away so a quick-chat
+    // partner sees "away" instead of waiting for the heartbeat lease to lapse.
+    const leave = () => {
+      const room = activeRef.current;
+      if (!room && queueStartedAt.current === null) return;
+      fetch("/api/presence", {
+        method: "POST",
+        keepalive: true,
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": getCsrf(),
+        },
+        body: JSON.stringify({
+          status: statusRef.current,
+          heartbeat: true,
+          leaving: true,
+          roomId: room?.id,
+        }),
+      }).catch(() => {});
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [user?.id]);
+  const matching = queue || connecting;
+  useEffect(() => {
+    if (!matching) return;
+    setMatchPhrase((current) => nextMatchPhrase(current));
+    const t = setInterval(
+      () => setMatchPhrase((current) => nextMatchPhrase(current)),
+      MATCH_PHRASE_MS,
+    );
+    return () => clearInterval(t);
+  }, [matching]);
+  useEffect(() => {
     if (!user?.verified || page !== "tonight") return;
     const t = setTimeout(() => background(() => loadRooms()), 250);
     return () => clearTimeout(t);
@@ -683,7 +868,7 @@ export function App() {
         }
         const result = await api("/match", "POST", {});
         if (queueStartedAt.current !== startedAt) return;
-        if (result.roomId) await openRoom(result.roomId);
+        if (result.roomId) await connectMatch(result.roomId);
         else if (result.timedOut) await timeoutSearch();
       } catch (e) {
         if (queueStartedAt.current === startedAt)
@@ -705,15 +890,15 @@ export function App() {
       const ack = acks.current.get(event.payload.clientMessageId);
       if (ack) ack.resolve();
     }
-    if (event.type === "read" && event.roomId === activeRef.current?.id)
-      api(`/rooms/${event.roomId}/messages`)
-        .then((r) => {
-          if (activeRef.current?.id === event.roomId) setMessages(r.messages);
-        })
-        .catch(() => {});
+    if (
+      event.type === "read" &&
+      event.roomId === activeRef.current?.id &&
+      event.payload?.userId !== userRef.current?.id
+    )
+      void refreshChat(event.roomId);
     if (event.type === "matched")
       background(async () => {
-        await openRoom(event.payload.roomId);
+        await connectMatch(event.payload.roomId);
         await loadSocial();
       });
     if (event.type === "room.removed") {
@@ -848,7 +1033,10 @@ export function App() {
     ) {
       setTyping(true);
       if (typingTimer.current) clearTimeout(typingTimer.current);
-      typingTimer.current = setTimeout(() => setTyping(false), 2500);
+      typingTimer.current = setTimeout(
+        () => setTyping(false),
+        TYPING_DISPLAY_MS,
+      );
     }
     if (event.type === "session.revoked") {
       setUser(null);
@@ -1311,7 +1499,7 @@ export function App() {
       await heartbeat();
       queueStartedAt.current = Date.now();
       const r = await api("/match", "POST", {});
-      if (r.roomId) await openRoom(r.roomId);
+      if (r.roomId) await connectMatch(r.roomId);
       else if (r.timedOut) {
         queueStartedAt.current = null;
         notify("No one was available this time. You can try again.");
@@ -1335,7 +1523,7 @@ export function App() {
       await heartbeat();
       queueStartedAt.current = Date.now();
       const result = await api("/match", "POST", {});
-      if (result.roomId) await openRoom(result.roomId);
+      if (result.roomId) await connectMatch(result.roomId);
       else if (result.timedOut) {
         queueStartedAt.current = null;
         notify("No one was available this time. You can try again.");
@@ -1878,13 +2066,25 @@ export function App() {
             </p>
             <button
               type="button"
-              className={`match-orb ${queue ? "searching" : ""}`}
-              aria-label={queue ? "Cancel search" : "Find a conversation"}
+              className={`match-orb ${connecting ? "connecting" : queue ? "searching" : ""}`}
+              aria-label={
+                connecting
+                  ? "Connecting to your match"
+                  : queue
+                    ? "Cancel search"
+                    : "Find a conversation"
+              }
               aria-pressed={queue}
-              disabled={busy}
+              disabled={busy || connecting}
               onClick={toggleQuickChat}
             >
-              {queue ? (
+              {connecting ? (
+                <span className="match-connecting-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : queue ? (
                 <div className="match-search-scene" aria-hidden="true">
                   <div className="match-globe">
                     <svg
@@ -1923,17 +2123,44 @@ export function App() {
                 <Shuffle size={50} />
               )}
               <span className="match-orb-label">
-                {queue ? "TAP TO CANCEL" : "TAP TO START"}
+                {connecting
+                  ? "MATCHED"
+                  : queue
+                    ? "TAP TO CANCEL"
+                    : "TAP TO START"}
               </span>
             </button>
-            <h2>
-              {queue ? "Finding a conversation…" : "Ready for a quick chat?"}
-            </h2>
-            <p>
-              {queue
-                ? "Tap the globe to stop your search."
-                : "No pressure. You can leave or report whenever you need to."}
-            </p>
+            <div role="status" aria-live="polite">
+              <h2>
+                {matching ? (
+                  <>
+                    {/* Stable text for assistive tech; the rotating phrase is
+                        decorative so screen readers are not re-announced. */}
+                    <span className="sr-only">
+                      {connecting
+                        ? "Found someone! Connecting…"
+                        : "Finding a conversation…"}
+                    </span>
+                    <span
+                      key={matchPhrase}
+                      className="match-phrase"
+                      aria-hidden="true"
+                    >
+                      {MATCH_PHRASES[matchPhrase]}
+                    </span>
+                  </>
+                ) : (
+                  "Ready for a quick chat?"
+                )}
+              </h2>
+              <p>
+                {connecting
+                  ? "Opening your conversation. This only takes a moment."
+                  : queue
+                    ? "Tap the globe to stop your search."
+                    : "No pressure. You can leave or report whenever you need to."}
+              </p>
+            </div>
           </section>
         )}
         {!active && page === "groups" && (
@@ -2521,6 +2748,21 @@ export function App() {
                     progress={active.aslProgress || []}
                   />
                 )}
+                {active.type === "STRANGER" &&
+                  peers.length > 0 &&
+                  peers.every((p: any) => p.online === false) && (
+                    <div className="mute-notice partner-away" role="status">
+                      <Clock size={18} />
+                      <div>
+                        <strong>Stranger is away.</strong>
+                        <span>
+                          They may have closed Charoo or lost connection. Your
+                          messages will be waiting if they come back, or tap
+                          Next to meet someone new.
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 <div className="messages" aria-live="polite">
                   {messageNext && (
                     <button
@@ -2762,13 +3004,20 @@ export function App() {
                       value={draft}
                       onChange={(e) => {
                         setDraft(e.target.value);
-                        if (ws.current?.readyState === 1)
+                        const now = Date.now();
+                        if (
+                          ws.current?.readyState === 1 &&
+                          e.target.value &&
+                          now - typingSentAt.current >= TYPING_SEND_INTERVAL_MS
+                        ) {
+                          typingSentAt.current = now;
                           ws.current.send(
                             JSON.stringify({
                               type: "typing",
                               roomId: active.id,
                             }),
                           );
+                        }
                       }}
                     />
                     <button
