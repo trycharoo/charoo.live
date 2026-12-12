@@ -79,6 +79,7 @@ type Call = {
   media_terminated: boolean;
 };
 type SocketState = { actor: Actor };
+const SOCKET_AUTH_TTL_MS = 5000;
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1372,18 +1373,10 @@ export class Room extends DurableObject<Env> {
       next = rows.length === 50 ? cursor(rows.at(-1)!) : null,
       resultRows = [];
     const reactions = this.rows("SELECT * FROM charoo_reactions"),
-      readers = this.people();
+      readers = this.people(),
+      lookup = this.senderLookup(actor, r);
     for (const m of rows.reverse()) {
-      if (
-        m.sender_id !== actor.userId &&
-        (await blocked(this.env, actor.userId, m.sender_id))
-      )
-        continue;
-      const sender = await first(
-        this.env,
-        "SELECT display_name FROM users WHERE id=?",
-        [m.sender_id],
-      );
+      if (await lookup.hidden(m.sender_id)) continue;
       const grouped: Record<string, string[]> = {};
       for (const x of reactions)
         if (x.message_id === m.id) (grouped[x.emoji] ??= []).push(x.user_id);
@@ -1394,12 +1387,12 @@ export class Room extends DurableObject<Env> {
         name:
           r.type === "STRANGER"
             ? "Stranger"
-            : sender?.display_name || "Former member",
+            : (await lookup.name(m.sender_id)) || "Former member",
         text: await decrypt(m.ciphertext, this.env.MESSAGE_KEY, r.id),
         createdAt: m.created_at,
         clientMessageId: m.client_message_id,
         replyTo: m.reply_to,
-        replyPreview: await this.replyPreview(actor, r, m.reply_to),
+        replyPreview: await this.replyPreview(actor, r, m.reply_to, lookup),
         attachmentId: m.attachment_id,
         reactions: grouped,
         readBy: ["STRANGER", "PRIVATE", "CONTACT"].includes(r.type)
@@ -1417,10 +1410,41 @@ export class Room extends DurableObject<Env> {
     await this.permit(actor);
     return { messages: resultRows, next };
   }
+  // One history page repeats the same few senders; memoize their D1 lookups
+  // for the duration of a single request so a page costs O(senders), not
+  // O(messages), D1 reads. Nothing is retained across requests.
+  private senderLookup(actor: Actor, room: RoomRecord) {
+    const hidden = new Map<string, Promise<boolean>>(),
+      names = new Map<string, Promise<string | null>>();
+    return {
+      hidden: (senderId: string) => {
+        if (senderId === actor.userId) return Promise.resolve(false);
+        let v = hidden.get(senderId);
+        if (!v)
+          hidden.set(senderId, (v = blocked(this.env, actor.userId, senderId)));
+        return v;
+      },
+      name: (senderId: string) => {
+        if (room.type === "STRANGER") return Promise.resolve(null);
+        let v = names.get(senderId);
+        if (!v)
+          names.set(
+            senderId,
+            (v = first<{ display_name: string }>(
+              this.env,
+              "SELECT display_name FROM users WHERE id=?",
+              [senderId],
+            ).then((u) => u?.display_name || null)),
+          );
+        return v;
+      },
+    };
+  }
   private async replyPreview(
     actor: Actor,
     room: RoomRecord,
     replyTo: string | null,
+    lookup = this.senderLookup(actor, room),
   ) {
     if (!replyTo) return null;
     const target = this.rows(
@@ -1428,16 +1452,7 @@ export class Room extends DurableObject<Env> {
       replyTo,
     )[0];
     if (!target) return null;
-    if (
-      target.sender_id !== actor.userId &&
-      (await blocked(this.env, actor.userId, target.sender_id))
-    )
-      return null;
-    const sender = await first(
-      this.env,
-      "SELECT display_name FROM users WHERE id=?",
-      [target.sender_id],
-    );
+    if (await lookup.hidden(target.sender_id)) return null;
     return {
       id: target.id,
       senderId: target.sender_id,
@@ -1446,7 +1461,7 @@ export class Room extends DurableObject<Env> {
           ? target.sender_id === actor.userId
             ? "You"
             : "Stranger"
-          : sender?.display_name || "Former member",
+          : (await lookup.name(target.sender_id)) || "Former member",
       text: await decrypt(target.ciphertext, this.env.MESSAGE_KEY, room.id),
     };
   }
@@ -1789,18 +1804,36 @@ export class Room extends DurableObject<Env> {
     if (item.kind === "audit") await runAudit(this.env, id, b, this.meta().id);
     this.ctx.storage.sql.exec("DELETE FROM charoo_outbox WHERE id=?", id);
   }
+  // Successful socket authorizations are reused for a few seconds so a burst
+  // of events does not repeat the same session/user/block/settings D1 reads
+  // for every socket on every event. Local membership is still checked for
+  // each event; the 30-second alarm and every HTTP read re-authorize fully.
+  private socketAuth = new Map<string, number>();
+  private async socketPermit(actor: Actor) {
+    const key = `${actor.userId}:${actor.sessionHash}`,
+      now = Date.now();
+    if ((this.socketAuth.get(key) || 0) > now) {
+      this.membership(actor.userId);
+      return;
+    }
+    this.socketAuth.delete(key);
+    await this.permit(actor);
+    if (this.socketAuth.size > 256) this.socketAuth.clear();
+    this.socketAuth.set(key, now + SOCKET_AUTH_TTL_MS);
+  }
   private async broadcast(event: any) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const { actor } = ws.deserializeAttachment() as SocketState;
-        await authenticate(this.env, actor);
-        if (event.type !== "room.closed") await this.permit(actor);
-        else
+        if (event.type !== "room.closed") await this.socketPermit(actor);
+        else {
+          await authenticate(this.env, actor);
           requireThat(
             this.participant(actor.userId)?.state === "JOINED",
             403,
             "Conversation unavailable",
           );
+        }
         if (
           event.type === "typing" &&
           (await blocked(this.env, actor.userId, event.payload.userId))
@@ -1841,14 +1874,16 @@ export class Room extends DurableObject<Env> {
           .object({ type: z.enum(["typing", "ping"]) })
           .parse(JSON.parse(message as string)),
         { actor } = ws.deserializeAttachment() as SocketState;
+      const limits = hub(this.env, actor.userId);
+      // Rate limits run before authorization so excess events cost no D1
+      // reads. Over-limit events are dropped; the socket stays open so a fast
+      // typist does not lose live updates for the conversation.
+      if (!(await limits.limit("socket:event", 100, 60))) return;
+      if (input.type === "typing" && !(await limits.limit("typing", 2, 2)))
+        return;
       await this.permit(actor, input.type === "typing");
-      requireThat(
-        await hub(this.env, actor.userId).limit("socket:event", 100, 60),
-        429,
-        "Too many events",
-      );
       if (input.type === "ping") sendSocket(ws, { type: "pong" });
-      else if (await hub(this.env, actor.userId).limit("typing", 2, 2))
+      else
         await this.broadcast({
           type: "typing",
           roomId: this.meta().id,
@@ -1932,6 +1967,7 @@ export class Room extends DurableObject<Env> {
         this.changed();
       }
     });
+    this.socketAuth.clear();
     for (const ws of this.ctx.getWebSockets())
       try {
         await this.permit((ws.deserializeAttachment() as SocketState).actor);
