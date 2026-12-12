@@ -60,6 +60,7 @@ test("Google sign-in confirms the profile before entering the invited room", asy
       bio: "Keep this bio",
       interests: ["Coffee"],
       aslVisibility: "private",
+      quickChatAvatar: "photo",
     },
   };
   await page.route("**/api/me", (route) =>

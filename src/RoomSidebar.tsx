@@ -282,17 +282,18 @@ export function RoomSidebar({
                   <span className="blocked-badge">Blocked by you</span>
                 )}
               </div>
-              {member.asl && (
-                <p className="member-profile">
-                  {[
-                    member.asl.age ? `Age ${member.asl.age}` : "",
-                    member.asl.gender,
-                    member.asl.region,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              )}
+              {member.asl &&
+                !(room.type === "STRANGER" && member.id === user?.id) && (
+                  <p className="member-profile">
+                    {[
+                      member.asl.age ? `Age ${member.asl.age}` : "",
+                      member.asl.gender,
+                      member.asl.region,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
               {member.id !== user?.id && (
                 <>
                   {(isOwner || room.type !== "STRANGER") && (
@@ -308,7 +309,11 @@ export function RoomSidebar({
                             onModerate(muted ? "UNMUTE" : "MUTE", member.id)
                           }
                         >
-                          {muted ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                          {muted ? (
+                            <Volume2 size={16} />
+                          ) : (
+                            <VolumeX size={16} />
+                          )}
                           {muted ? "Unmute" : "Mute for 30 min"}
                         </button>
                       )}

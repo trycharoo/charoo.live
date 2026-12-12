@@ -260,3 +260,163 @@ test("closing the page marks the user away in the current quick chat", async ({
     roomId: visualIds.group,
   });
 });
+
+test("the partner left behind by Next can request a reconnect and the peer can accept it", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const reconnectId = "30000000-0000-4000-8000-000000000009";
+  let sent = false;
+  const posted: any[] = [];
+  await page.route("**/api/requests", (route) => {
+    if (route.request().method() === "POST") {
+      posted.push(route.request().postDataJSON());
+      sent = true;
+      return route.fulfill({ json: { id: reconnectId } });
+    }
+    return route.fulfill({
+      json: [
+        {
+          id: reconnectId,
+          requester_id: visualIds.peer,
+          display_name: "Milo Hart",
+          kind: "RECONNECT",
+          state: "PENDING",
+          created_at: "2026-11-01T08:00:00.000Z",
+          expires_at: "2026-11-01T08:10:00.000Z",
+        },
+      ],
+    });
+  });
+  await page.route("**/api/quick-chat-history", (route) =>
+    route.fulfill({
+      json: [
+        {
+          archive_id: "20000000-0000-4000-8000-000000000004",
+          id: visualIds.peer,
+          display_name: "Milo Hart",
+          last_chatted_at: "2026-11-01T08:00:00.000Z",
+          archived_at: "2026-11-01T08:00:00.000Z",
+          expires_at: "2026-11-01T08:10:00.000Z",
+          reconnectable: true,
+          reconnect_state: sent ? "PENDING" : null,
+        },
+      ],
+    }),
+  );
+  const responses: any[] = [];
+  await page.route(`**/api/requests/${reconnectId}/respond`, (route) => {
+    responses.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { roomId: null, requesterId: visualIds.peer },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Past quick chats", { exact: true }).click();
+  const button = page.locator(".past-chat-reconnect");
+  await expect(button).toHaveText("Reconnect");
+  await expect(button).toBeEnabled();
+  await page.screenshot({ path: ".context/reconnect-before.png" });
+  await button.click();
+  await expect(button).toHaveText("Request sent");
+  await expect(button).toBeDisabled();
+  expect(posted).toEqual([{ targetId: visualIds.peer, kind: "RECONNECT" }]);
+  const notice = page.locator(".reconnect-notice");
+  await expect(notice).toContainText("Milo Hart wants to reconnect");
+  await page.screenshot({ path: ".context/reconnect-after.png" });
+  await notice.getByRole("button", { name: "Accept" }).click();
+  await expect.poll(() => responses).toEqual([{ accept: true }]);
+});
+
+test("Quick chat returns to an open match instead of starting a new search", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const stranger = {
+    id: visualIds.group,
+    type: "STRANGER",
+    title: "Random conversation",
+    description: "",
+    state: "OPEN",
+    creator_id: null,
+    online: 2,
+    slow_mode: 1,
+    asl_revealed: false,
+    participants: [
+      { id: visualIds.user, name: "Cora Lane", verified: true },
+      { id: visualIds.peer, name: "Milo Hart", verified: true },
+    ],
+  };
+  let matchCalls = 0;
+  await page.route("**/api/match", (route) => {
+    matchCalls++;
+    return route.fulfill({ json: { queued: true } });
+  });
+  await page.route("**/api/conversations", (route) =>
+    route.fulfill({ json: [stranger] }),
+  );
+  await page.route(`**/api/rooms/${visualIds.group}`, (route) =>
+    route.fulfill({ json: stranger }),
+  );
+  await page.goto("/");
+  const nav = page.getByRole("navigation", {
+    name: "Main navigation",
+    exact: true,
+  });
+  await nav.getByRole("button", { name: "Quick chat", exact: true }).click();
+  await expect(page.locator(".chat")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Find a conversation" }),
+  ).toHaveCount(0);
+  // Back leaves the chat view without resuming it.
+  await page
+    .getByRole("button", { name: "Back to rooms", exact: true })
+    .click();
+  await expect(page.locator(".chat")).toHaveCount(0);
+  // Visiting another page and choosing Quick chat resumes the same match.
+  await nav.getByRole("button", { name: "Chats", exact: true }).click();
+  await nav.getByRole("button", { name: "Quick chat", exact: true }).click();
+  await expect(page.locator(".chat")).toBeVisible();
+  expect(matchCalls).toBe(0);
+});
+
+test("the sender sees a pending reconnect and can cancel it", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const requestId = "30000000-0000-4000-8000-000000000010";
+  let cancelled = false;
+  await page.route("**/api/requests/sent", (route) =>
+    route.fulfill({
+      json: cancelled
+        ? []
+        : [
+            {
+              id: requestId,
+              kind: "RECONNECT",
+              target_id: visualIds.peer,
+              display_name: "Milo Hart",
+              created_at: "2026-11-01T08:00:00.000Z",
+            },
+          ],
+    }),
+  );
+  await page.route(`**/api/requests/${requestId}`, (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    cancelled = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/");
+  const sent = page.getByRole("region", { name: "Sent reconnect requests" });
+  await expect(sent).toContainText("Waiting for Milo Hart");
+  await expect(sent.getByRole("button")).toHaveText("Cancel request");
+  await sent.screenshot({ path: ".context/reconnect-sent.png" });
+  await sent
+    .getByRole("button", { name: "Cancel reconnect request to Milo Hart" })
+    .click();
+  await expect(sent).toHaveCount(0);
+  expect(cancelled).toBe(true);
+});

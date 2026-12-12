@@ -1,68 +1,24 @@
-import { Eye } from "lucide-react";
+import { Eye, ImageOff } from "lucide-react";
+import { PresetAvatar, isPresetAvatar } from "./PresetAvatar";
 
 export interface PictureSharing {
   eligible: boolean;
-  self: {
-    hasPicture: boolean;
-    decision: "pending" | "declined" | "approved";
-    pictureId?: string | null;
-    previewUrl?: string | null;
-  };
-  participants: { id: string; url: string }[];
+  self: { hasPicture: boolean; avatar?: string };
+  participants: { id: string; url?: string; preset?: string }[];
 }
 
-export function QuickChatProgress({
-  userId,
+// FR-12: no progress bar. Once either participant has reached five qualifying
+// messages and ASL is still locked, nudge both to keep chatting.
+export function QuickChatKeepChatting({
   progress,
 }: {
-  userId: string;
   progress: { id: string; count: number }[];
 }) {
-  const people = [
-    { id: userId, label: "You" },
-    {
-      id: progress.find((person) => person.id !== userId)?.id || "peer",
-      label: "Stranger",
-    },
-  ];
-
+  if (!progress.some((person) => person.count >= 5)) return null;
   return (
-    <section className="quick-chat-progress" aria-label="ASL reveal progress">
-      <div className="quick-chat-progress-heading">
-        <strong>ASL unlock</strong>
-        <span>5 qualifying messages each</span>
-      </div>
-      <div className="quick-chat-progress-people">
-        {people.map((person) => {
-          const count = Math.min(
-            5,
-            Math.max(
-              0,
-              progress.find((item) => item.id === person.id)?.count || 0,
-            ),
-          );
-          return (
-            <div className="quick-chat-progress-person" key={person.id}>
-              <div className="quick-chat-progress-label">
-                <span>{person.label}</span>
-                <span>{count}/5</span>
-              </div>
-              <div
-                className="quick-chat-progress-track"
-                role="progressbar"
-                aria-label={person.label}
-                aria-valuemin={0}
-                aria-valuemax={5}
-                aria-valuenow={count}
-                aria-valuetext={`${count} of 5 qualifying messages`}
-              >
-                <span style={{ width: `${(count / 5) * 100}%` }} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+    <p className="quick-chat-keep-chatting" role="status">
+      Keep on chatting to reveal profile
+    </p>
   );
 }
 
@@ -71,113 +27,95 @@ export function QuickChatDisclosure({
   aslRevealed,
   participants,
   sharing,
-  busy,
-  onDecision,
 }: {
   userId: string;
   aslRevealed: boolean;
   participants: {
     id: string;
+    name?: string;
     asl?: { age: number | null; gender: string; region: string } | null;
   }[];
   sharing?: PictureSharing;
-  busy: boolean;
-  onDecision: (decision: "approved" | "declined", pictureId?: string) => void;
 }) {
-  const asl = aslRevealed
-    ? participants.flatMap((person) => {
-        const values = person.asl
-          ? [
-              person.asl.age ? `Age ${person.asl.age}` : "",
-              person.asl.gender ? `Sex ${person.asl.gender}` : "",
-              person.asl.region ? `Location ${person.asl.region}` : "",
-            ].filter(Boolean)
-          : [];
-        return values.length
-          ? [
-              {
-                id: person.id,
-                label: person.id === userId ? "You" : "Stranger",
-                values,
-              },
-            ]
-          : [];
-      })
+  // Only the other person's profile is shown; your own ASL is never echoed back.
+  const other = participants.find((person) => person.id !== userId);
+  const peer = aslRevealed && other?.asl ? other : undefined;
+  const rows = peer?.asl
+    ? [
+        ["Name", peer.name || "Stranger"],
+        ["Age", peer.asl.age ? String(peer.asl.age) : ""],
+        ["Sex", peer.asl.gender],
+        ["Location", peer.asl.region],
+      ].filter(([, value]) => Boolean(value))
     : [];
-  if (!asl.length && !sharing?.eligible) return null;
+  const peerName = other?.name || "Stranger";
+  const shared = sharing?.eligible
+    ? sharing.participants.find((person) => person.id !== userId)
+    : undefined;
+  const sharedPicture = shared?.url ? shared : undefined;
+  const sharedPreset = isPresetAvatar(shared?.preset)
+    ? shared.preset
+    : undefined;
+  if (!rows.length && !shared && !sharing?.eligible) return null;
+  const selfPreset = isPresetAvatar(sharing?.self.avatar)
+    ? sharing.self.avatar
+    : undefined;
 
   return (
     <div className="quick-chat-disclosure" aria-label="Quick chat sharing">
-      {asl.map((person) => (
-        <p className="disclosure-asl" key={person.id}>
-          <strong>{person.label}:</strong> {person.values.join(" · ")}
-        </p>
-      ))}
-      {sharing?.eligible && (
-        <section
-          className="picture-sharing-notice"
-          aria-label="Profile picture sharing"
-        >
-          <p className="picture-sharing-milestone" role="status">
-            <Eye size={17} aria-hidden="true" />
-            <strong>Picture sharing is now available.</strong>
-          </p>
-          {!sharing.self.hasPicture ? (
-            <p>
-              You don’t have a profile picture to share. Your picture stays
-              hidden.
-            </p>
-          ) : sharing.self.decision === "approved" ? (
-            <p>You chose to show your profile picture in this chat.</p>
-          ) : (
-            <div className="picture-sharing-choice">
-              {sharing.self.previewUrl && (
-                <img
-                  className="consent-picture-preview"
-                  src={sharing.self.previewUrl}
-                  alt="The profile picture you can choose to share"
-                />
-              )}
-              <p>
-                {sharing.self.decision === "declined"
-                  ? "You can show your profile picture whenever you want."
-                  : "Would you like to show your profile picture to this person? Only your picture will be shared, in this chat."}
-              </p>
-              <div className="picture-sharing-actions">
-                <button
-                  type="button"
-                  className="button small"
-                  disabled={busy}
-                  onClick={() =>
-                    onDecision("approved", sharing.self.pictureId || undefined)
-                  }
-                >
-                  Show my profile picture
-                </button>
-                {sharing.self.decision === "pending" && (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    disabled={busy}
-                    onClick={() => onDecision("declined")}
-                  >
-                    Not now
-                  </button>
-                )}
+      <section className="stranger-profile-card" aria-label="Their profile">
+        {rows.length > 0 && (
+          <dl className="stranger-profile-fields">
+            {rows.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}:</dt>
+                <dd>{value}</dd>
               </div>
-            </div>
-          )}
-          {sharing.participants
-            .filter((person) => person.id !== userId)
-            .map((person) => (
-              <figure className="shared-profile-picture" key={person.id}>
-                <figcaption role="status">
-                  Stranger chose to show you their profile picture.
-                </figcaption>
-                <img src={person.url} alt="Stranger’s shared profile picture" />
-              </figure>
             ))}
-        </section>
+          </dl>
+        )}
+        <figure className="shared-profile-picture">
+          {sharedPicture ? (
+            <>
+              <img
+                src={sharedPicture.url}
+                alt={`${peerName}’s profile picture`}
+              />
+              <figcaption role="status">
+                {peerName} is showing you their profile picture.
+              </figcaption>
+            </>
+          ) : sharedPreset ? (
+            <>
+              <PresetAvatar
+                className="preset-avatar-picture"
+                id={sharedPreset}
+                title={`${peerName}’s avatar`}
+              />
+            </>
+          ) : (
+            <>
+              <span className="profile-picture-placeholder" aria-hidden="true">
+                <ImageOff size={22} />
+              </span>
+              <figcaption role="status">
+                {sharing?.eligible
+                  ? "They don’t have a profile picture."
+                  : "Keep chatting to see their profile picture."}
+              </figcaption>
+            </>
+          )}
+        </figure>
+      </section>
+      {sharing?.eligible && (selfPreset || sharing.self.hasPicture) && (
+        <p className="picture-sharing-milestone" role="status">
+          <Eye size={17} aria-hidden="true" />
+          <span>
+            {selfPreset
+              ? "Your avatar is visible to them in this chat."
+              : "Your profile picture is visible to them in this chat."}
+          </span>
+        </p>
       )}
     </div>
   );

@@ -37,6 +37,11 @@ import { requireThat, result, unwrap, type Result } from "../shared/errors";
 import { ensureSchema } from "../shared/migrations";
 import type { GoogleIdentity } from "../features/auth/google";
 
+// Reconnect requests stay pending until the peer accepts or declines (PD-02).
+// A far-future ISO timestamp keeps every existing `expires_at` comparison and
+// index valid without a nullable-column migration.
+const NEVER_EXPIRES = "9999-12-31T23:59:59.999Z";
+
 export class AppCoordinator extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -446,21 +451,29 @@ export class AppCoordinator extends DurableObject<Env> {
               403,
               "Request unavailable",
             );
+            let expiresAt = iso(Date.now() + 86400000);
             if (b.kind === "RECONNECT") {
+              // GAP-01 resolved: reconnect is free (reconnect_price is fixed at 0).
+              // Sending requires the requester's own unexpired quick-chat archive
+              // of this peer; once sent, the request waits for the peer's answer.
+              const archive = await first(
+                env,
+                "SELECT archived_at,expires_at FROM quick_chat_archives WHERE user_id=? AND peer_id=? AND expires_at>? ORDER BY expires_at DESC LIMIT 1",
+                [u.id, target.id, iso()],
+              );
+              requireThat(archive, 404, "Reconnect window expired");
+              // Consent: a declined reconnect is not re-sent, and an accepted one is not
+              // duplicated into a second private room, within the same window.
               requireThat(
-                await first(
+                !(await first(
                   env,
-                  "SELECT 1 FROM quick_chat_archives WHERE user_id=? AND peer_id=? AND expires_at>?",
-                  [u.id, target.id, iso()],
-                ),
-                404,
-                "Reconnect window expired",
+                  "SELECT 1 FROM social_requests WHERE requester_id=? AND target_id=? AND kind='RECONNECT' AND state IN ('REJECTED','ACCEPTED') AND created_at>=?",
+                  [u.id, target.id, archive.archived_at],
+                )),
+                409,
+                "Request unavailable",
               );
-              requireThat(
-                false,
-                402,
-                "Paid reconnect checkout is not available yet",
-              );
+              expiresAt = NEVER_EXPIRES;
             } else {
               requireThat(b.roomId, 400, "A shared conversation is required");
               unwrap(await roomStub(env, b.roomId).authorize(actor!, false));
@@ -501,7 +514,7 @@ export class AppCoordinator extends DurableObject<Env> {
                         b.kind,
                         b.roomId || null,
                         iso(),
-                        iso(Date.now() + 86400000),
+                        expiresAt,
                       ],
                     ),
                   ],
@@ -516,12 +529,6 @@ export class AppCoordinator extends DurableObject<Env> {
               [input.id, u.id],
             );
             requireThat(r && r.expires_at > iso(), 404, "Request unavailable");
-            if (input.accept && r.kind === "RECONNECT")
-              requireThat(
-                false,
-                402,
-                "Paid reconnect checkout is not available yet",
-              );
             if (r.state === "ACCEPTED")
               return { roomId: r.result_room_id, requesterId: r.requester_id };
             requireThat(r.state === "PENDING", 404, "Request unavailable");
@@ -599,6 +606,43 @@ export class AppCoordinator extends DurableObject<Env> {
             });
             return outcome;
           }
+          case "social.cancel": {
+            // The requester withdraws their own pending request. Commands are
+            // serialized, so this cannot interleave with an acceptance; an
+            // acceptance already in recovery (durable room operation) wins.
+            requireThat(u, 401, "Sign in to continue");
+            const r = await first(
+              env,
+              "SELECT * FROM social_requests WHERE id=? AND requester_id=?",
+              [input.id, u.id],
+            );
+            requireThat(r, 404, "Request unavailable");
+            if (r.state === "CANCELLED") return null;
+            requireThat(r.state === "PENDING", 409, "Request already answered");
+            requireThat(
+              !(await first(env, "SELECT 1 FROM operations WHERE id=?", [
+                `request:${r.id}`,
+              ])),
+              409,
+              "Request already answered",
+            );
+            await this.effect(
+              "event",
+              {
+                type: "request.cancelled",
+                userIds: [r.target_id, u.id],
+                payload: { id: r.id, kind: r.kind },
+              },
+              [
+                stmt(
+                  env,
+                  "UPDATE social_requests SET state='CANCELLED' WHERE id=? AND state='PENDING'",
+                  [r.id],
+                ),
+              ],
+            );
+            return null;
+          }
           case "contact.remove": {
             requireThat(u, 401, "Sign in to continue");
             const [a, b] = [u.id, input.targetId].sort();
@@ -635,7 +679,7 @@ export class AppCoordinator extends DurableObject<Env> {
               ),
               stmt(
                 env,
-                "UPDATE social_requests SET state='REJECTED' WHERE state='PENDING' AND ((requester_id=? AND target_id=?) OR (requester_id=? AND target_id=?))",
+                "UPDATE social_requests SET state=CASE WHEN kind='RECONNECT' THEN 'CANCELLED' ELSE 'REJECTED' END WHERE state='PENDING' AND ((requester_id=? AND target_id=?) OR (requester_id=? AND target_id=?))",
                 [u.id, input.targetId, input.targetId, u.id],
               ),
               this.effectStatement(revokeId, "pair.revoke", {

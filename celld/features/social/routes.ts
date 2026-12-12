@@ -82,6 +82,23 @@ export function socialRoutes(app: Hono<HttpEnv>) {
       ),
     ),
   );
+  app.get("/api/requests/sent", async (c) =>
+    c.json(
+      await all(
+        c.env,
+        `SELECT s.id,s.kind,s.target_id,s.created_at,u.display_name FROM social_requests s JOIN users u ON u.id=s.target_id WHERE s.requester_id=? AND s.state='PENDING' AND s.expires_at>? ORDER BY s.created_at DESC`,
+        [actor(c).userId, iso()],
+      ),
+    ),
+  );
+  app.delete("/api/requests/:id", async (c) => {
+    unwrap(
+      await coordinator(c.env).command(actor(c), "social.cancel", {
+        id: uuid(c.req.param("id")),
+      }),
+    );
+    return c.body(null, 204);
+  });
   app.post("/api/requests", body(requestSchema), async (c) => {
     await userRate(c, "request", 10, 3600, "Request limit reached");
     return c.json(
@@ -131,8 +148,8 @@ export function socialRoutes(app: Hono<HttpEnv>) {
     return c.json(
       await all(
         c.env,
-        `SELECT a.room_id AS archive_id,u.id,u.display_name,a.last_chatted_at,a.archived_at,a.expires_at,u.verified AS reconnectable FROM quick_chat_archives a JOIN users u ON u.id=a.peer_id WHERE a.user_id=? AND a.expires_at>? AND u.banned=0 AND (u.suspended_until IS NULL OR u.suspended_until<=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id)) ORDER BY a.archived_at DESC`,
-        [id, iso(), iso(), id, id],
+        `SELECT a.room_id AS archive_id,u.id,u.display_name,a.last_chatted_at,a.archived_at,a.expires_at,u.verified AS reconnectable,(SELECT r.state FROM social_requests r WHERE r.requester_id=a.user_id AND r.target_id=u.id AND r.kind='RECONNECT' AND r.state<>'CANCELLED' AND r.created_at>=a.archived_at AND (r.state<>'PENDING' OR r.expires_at>?) ORDER BY r.created_at DESC LIMIT 1) AS reconnect_state FROM quick_chat_archives a JOIN users u ON u.id=a.peer_id WHERE a.user_id=? AND a.expires_at>? AND u.banned=0 AND (u.suspended_until IS NULL OR u.suspended_until<=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id)) ORDER BY a.archived_at DESC`,
+        [iso(), id, iso(), iso(), id, id],
       ),
     );
   });

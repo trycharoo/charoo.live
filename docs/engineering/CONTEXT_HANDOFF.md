@@ -100,7 +100,7 @@ Sanitized summary for the latest Cloudflare staging milestone. Root [SRS.md](../
 - PASS: `pnpm run check:deploy` — production Vite build + `wrangler deploy --dry-run` showing only `NODE_ENV` and `WEB_ORIGIN` in `vars`.
 - PASS (earlier in session after `vite.config.ts` / `dev.ts` cleanup): `LIVEKIT_URL=wss://livekit.example pnpm build` (`dist/_headers` CSP preserved `LIVEKIT_URL`), and `celld/scripts/dev.ts` smoke (missing `.dev.vars` error + combined `wrangler dev`/Vite startup and `SIGINT` exit `0`).
 - NOT RUN locally: `pnpm test:native` and `pnpm test:browser` (Chromium is not installed in this container; left for CI in `.github/workflows/check.yml`), and no remote Cloudflare deployment, preview resource provisioning, or remote D1 mutation was performed.
-- Existing open product/access findings `IMP-01`–`IMP-08` and `GAP-01` remain open.
+- Existing open product/access findings `IMP-01`–`IMP-08` remain open. `GAP-01` was resolved on 2026-12-13 by free, consent-based reconnect (PD-02; domain tests only, not verified in workerd or the browser).
 
 ## Next action
 

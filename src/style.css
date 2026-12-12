@@ -1077,53 +1077,15 @@ dialog label {
   flex: 1;
   min-height: 0;
 }
-.quick-chat-progress {
+.quick-chat-keep-chatting {
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 10px 30px;
+  margin: 0;
+  padding: 8px 30px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
-}
-.quick-chat-progress-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  white-space: nowrap;
-}
-.quick-chat-progress-heading strong {
-  font-size: 11px;
-}
-.quick-chat-progress-heading span,
-.quick-chat-progress-label {
   color: var(--muted);
-  font-size: 10px;
-}
-.quick-chat-progress-people {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(100px, 1fr));
-  gap: 20px;
-  width: min(100%, 420px);
-}
-.quick-chat-progress-label {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-.quick-chat-progress-track {
-  height: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--line);
-}
-.quick-chat-progress-track > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width 180ms ease-out;
+  font-size: 12px;
+  text-align: center;
 }
 .chat-welcome {
   text-align: center;
@@ -1166,8 +1128,92 @@ dialog label {
   margin-top: 3px;
   color: var(--accent-text);
 }
-.disclosure-asl {
+.stranger-profile-card {
+  display: grid;
+  gap: 12px;
+}
+.stranger-profile-fields {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.stranger-profile-fields > div {
+  display: flex;
+  gap: 8px;
+}
+.stranger-profile-fields dt {
+  min-width: 64px;
+  color: var(--muted);
+}
+.stranger-profile-fields dd {
+  margin: 0;
+  font-weight: 600;
+}
+.preset-avatar-picture {
+  display: block;
+  width: 128px;
+  height: 128px;
+  max-width: 100%;
+}
+.avatar-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.avatar-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.avatar-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.avatar-choice-option {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.avatar-choice-option:has(input:checked) {
+  border-color: var(--accent-text);
+  background: var(--surface);
+}
+.avatar-choice-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.avatar-choice-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.avatar-choice-option > span:last-child {
+  min-width: 0;
+  text-align: center;
   overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.avatar-choice-option svg {
+  width: 48px;
+  height: 48px;
+}
+.profile-picture-placeholder {
+  display: grid;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  max-width: 100%;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  color: var(--muted);
 }
 .picture-sharing-notice {
   border-top: 1px solid var(--line);
@@ -1181,10 +1227,10 @@ dialog label {
   margin-top: 12px;
 }
 .shared-profile-picture {
-  margin: 18px 0 0;
+  margin: 0;
 }
 .shared-profile-picture figcaption {
-  margin-bottom: 10px;
+  margin-top: 8px;
 }
 .shared-profile-picture img,
 .consent-picture-preview,
@@ -4660,6 +4706,12 @@ h3 {
   color: var(--muted);
   font-size: 11px;
 }
+.reconnect-notice-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
 .conversation-list {
   border-radius: 4px;
   overflow: hidden;
@@ -5425,21 +5477,8 @@ canvas {
   }
 }
 @media (max-width: 640px) {
-  .quick-chat-progress {
-    gap: 10px;
+  .quick-chat-keep-chatting {
     padding: 8px 14px;
-  }
-  .quick-chat-progress-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .quick-chat-progress-heading span {
-    font-size: 9px;
-  }
-  .quick-chat-progress-people {
-    gap: 12px;
-    width: min(100%, 300px);
   }
   .chat:has(.quick-chat-disclosure) .chat-head {
     display: grid;
@@ -5451,19 +5490,5 @@ canvas {
   .chat:has(.quick-chat-disclosure) .chat-head > .button {
     padding: 8px 10px;
     font-size: 11px;
-  }
-}
-@media (max-width: 400px) {
-  .quick-chat-progress {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .quick-chat-progress-heading {
-    align-items: baseline;
-    flex-direction: row;
-    width: 100%;
-  }
-  .quick-chat-progress-people {
-    width: 100%;
   }
 }

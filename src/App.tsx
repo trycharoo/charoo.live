@@ -3,7 +3,16 @@ import { RoomSidebar } from "./RoomSidebar";
 import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
-import { QuickChatDisclosure, QuickChatProgress } from "./QuickChatDisclosure";
+import {
+  PresetAvatar,
+  isPresetAvatar,
+  presetAvatarIds,
+  presetAvatarLabel,
+} from "./PresetAvatar";
+import {
+  QuickChatDisclosure,
+  QuickChatKeepChatting,
+} from "./QuickChatDisclosure";
 import { useTheme } from "./useTheme";
 import {
   useEffect,
@@ -177,6 +186,7 @@ const profileFromForm = (
   bio: "",
   interests: [],
   aslVisibility: "private",
+  quickChatAvatar: "photo",
   ...previous,
   displayName: field(form, "displayName").trim(),
   age: field(form, "age") ? Number(field(form, "age")) : null,
@@ -264,6 +274,7 @@ export function App() {
     [requests, setRequests] = useState<any[]>([]),
     [contacts, setContacts] = useState<any[]>([]),
     [history, setHistory] = useState<any[]>([]),
+    [sentRequests, setSentRequests] = useState<any[]>([]),
     [blocks, setBlocks] = useState<any[]>([]),
     [shareUrl, setShareUrl] = useState(""),
     [inviteCopyMessage, setInviteCopyMessage] = useState(""),
@@ -385,18 +396,20 @@ export function App() {
     setFeedNext(result.next);
   }
   async function loadSocial() {
-    const [cs, rs, cts, hs, bs, vs] = await Promise.all([
+    const [cs, rs, cts, hs, bs, vs, ss] = await Promise.all([
       api("/conversations"),
       api("/requests"),
       api("/contacts"),
       api("/quick-chat-history"),
       api("/blocks"),
       api("/calls"),
+      api("/requests/sent"),
     ]);
     setConversations(cs);
     setRequests(rs);
     setContacts(cts);
     setHistory(hs);
+    setSentRequests(ss);
     setBlocks(bs);
     setCalls(vs);
   }
@@ -993,6 +1006,12 @@ export function App() {
     ) {
       background(() => loadRooms());
     }
+    if (
+      event.type === "request.responded" &&
+      event.payload?.roomId &&
+      event.payload?.requesterId === userRef.current?.id
+    )
+      notify("Your request was accepted. Find the chat in Chats.");
     if (event.type === "request" && event.payload?.kind === "RECONNECT")
       notify(
         `${event.payload.requesterName || "Someone"} wants to reconnect with you.`,
@@ -1016,6 +1035,7 @@ export function App() {
       [
         "request",
         "request.responded",
+        "request.cancelled",
         "call.request",
         "call.changed",
         "blocked",
@@ -1309,37 +1329,6 @@ export function App() {
       });
     });
   }
-  async function decidePictureSharing(
-    roomId: string,
-    decision: "approved" | "declined",
-    pictureId?: string,
-  ) {
-    if (
-      activeRef.current?.id !== roomId ||
-      activeRef.current.type !== "STRANGER"
-    )
-      return;
-    await act(async () => {
-      try {
-        const snapshot = await api(`/rooms/${roomId}/picture-sharing`, "POST", {
-          decision,
-          ...(decision === "approved" ? { pictureId } : {}),
-        });
-        if (activeRef.current?.id !== roomId) return;
-        setActive(snapshot);
-        activeRef.current = snapshot;
-      } catch (error) {
-        if (activeRef.current?.id === roomId) {
-          const snapshot = await api(`/rooms/${roomId}`).catch(() => null);
-          if (snapshot && activeRef.current?.id === roomId) {
-            setActive(snapshot);
-            activeRef.current = snapshot;
-          }
-        }
-        throw error;
-      }
-    });
-  }
   const nav: [Page, string, ReactNode][] = [
     ["groups", "Chats", <MessageCircle size={20} />],
     ["tonight", "Discover rooms", <Compass size={20} />],
@@ -1348,6 +1337,9 @@ export function App() {
     ["profile", "Your profile", <UserRound size={20} />],
   ];
   const reconnectRequests = requests.filter(
+    (request) => request.kind === "RECONNECT",
+  );
+  const sentReconnects = sentRequests.filter(
     (request) => request.kind === "RECONNECT",
   );
   const mobileTabs: { id: Page; label: string; icon: ReactNode }[] = [
@@ -1359,8 +1351,35 @@ export function App() {
   ];
   if (user && user.role !== "USER")
     nav.push(["admin", "Moderation", <Shield size={20} />]);
-  const choosePage = (p: Page) => {
+  const choosePage = (p: Page, resumeMatch = true) => {
     setPage(p);
+    if (p === "strangers" && resumeMatch) {
+      // An open quick-chat match persists until someone presses Next, so
+      // Quick chat returns to it instead of showing a fresh search.
+      if (activeRef.current?.type === "STRANGER") {
+        setMobileNav(false);
+        return;
+      }
+      const match = conversations.find(
+        (room) => room.type === "STRANGER" && room.state === "OPEN",
+      );
+      if (match) {
+        if (activeRef.current && ws.current?.readyState === 1)
+          ws.current.send(
+            JSON.stringify({
+              type: "unsubscribe",
+              roomId: activeRef.current.id,
+            }),
+          );
+        activeRef.current = null;
+        setActive(null);
+        setMobileNav(false);
+        // A stale list entry (peer already pressed Next) falls back to the
+        // search page with refreshed conversations.
+        openRoom(match.id).catch(() => background(loadSocial));
+        return;
+      }
+    }
     if (activeRef.current && ws.current?.readyState === 1)
       ws.current.send(
         JSON.stringify({ type: "unsubscribe", roomId: activeRef.current.id }),
@@ -1402,6 +1421,24 @@ export function App() {
       });
       notify("Request sent. They decide whether to accept.");
     });
+  const reconnect = (targetId: string) =>
+    act(async () => {
+      await api("/requests", "POST", { targetId, kind: "RECONNECT" });
+      await loadSocial();
+      notify("Reconnect request sent. They decide whether to accept.");
+    });
+  const cancelRequest = (id: string) =>
+    act(async () => {
+      await api(`/requests/${id}`, "DELETE");
+      await loadSocial();
+      notify("Reconnect request cancelled.");
+    });
+  const respondRequest = (id: string, accept: boolean) =>
+    act(async () => {
+      const result = await api(`/requests/${id}/respond`, "POST", { accept });
+      await loadSocial();
+      if (accept && result.roomId) await openRoom(result.roomId);
+    });
   const moderation = (action: string, targetId?: string, reason?: string) =>
     act(async () => {
       if (action === "REMOVE" && !reason) {
@@ -1417,7 +1454,7 @@ export function App() {
         reason,
       });
       if (action === "CLOSE") {
-        choosePage(page);
+        choosePage(page, false);
       } else {
         if (action === "REMOVE") {
           setKickTarget(null);
@@ -1582,7 +1619,7 @@ export function App() {
             isOwner={isOwner}
             busy={busy}
             blocks={blocks}
-            onBack={() => choosePage(page)}
+            onBack={() => choosePage(page, false)}
             onClose={() => setMobileNav(false)}
             onInvite={openInvite}
             onCopyInvite={copyInvite}
@@ -2337,14 +2374,69 @@ export function App() {
                           {request.display_name} wants to reconnect
                         </strong>
                         <small>
-                          Expires{" "}
-                          {new Date(request.expires_at).toLocaleString([], {
+                          Sent{" "}
+                          {new Date(request.created_at).toLocaleString([], {
                             month: "short",
                             day: "numeric",
                             hour: "numeric",
                             minute: "2-digit",
                           })}
                         </small>
+                      </span>
+                      <span className="reconnect-notice-actions">
+                        <button
+                          className="button small"
+                          onClick={() => respondRequest(request.id, true)}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          className="text-button"
+                          onClick={() => respondRequest(request.id, false)}
+                        >
+                          Decline
+                        </button>
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+            {user && sentReconnects.length > 0 && (
+              <section
+                className="reconnect-notices"
+                aria-label="Sent reconnect requests"
+              >
+                <div className="inbox-section-heading">
+                  <h2>Sent reconnect requests</h2>
+                  <span className="count">{sentReconnects.length}</span>
+                </div>
+                <div className="reconnect-notice-list">
+                  {sentReconnects.map((request) => (
+                    <article className="reconnect-notice" key={request.id}>
+                      <span className="reconnect-notice-icon">
+                        <Clock size={19} />
+                      </span>
+                      <span>
+                        <strong>Waiting for {request.display_name}</strong>
+                        <small>
+                          Sent{" "}
+                          {new Date(request.created_at).toLocaleString([], {
+                            month: "short",
+                            day: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </small>
+                      </span>
+                      <span className="reconnect-notice-actions">
+                        <button
+                          className="text-button"
+                          aria-label={`Cancel reconnect request to ${request.display_name}`}
+                          onClick={() => cancelRequest(request.id)}
+                        >
+                          Cancel request
+                        </button>
                       </span>
                     </article>
                   ))}
@@ -2386,20 +2478,35 @@ export function App() {
                         </span>
                         <button
                           className="button secondary small past-chat-reconnect"
-                          disabled
+                          disabled={
+                            !user.verified ||
+                            !match.reconnectable ||
+                            Boolean(match.reconnect_state)
+                          }
                           title={
                             !user.verified
                               ? "Verify your account before reconnecting"
                               : !match.reconnectable
                                 ? "Reconnect is unavailable for this account"
-                                : "Paid reconnect will be available when checkout is set up"
+                                : match.reconnect_state === "PENDING"
+                                  ? "Waiting for them to accept"
+                                  : match.reconnect_state
+                                    ? "This reconnect request is closed"
+                                    : `Ask ${match.display_name} to chat again`
                           }
+                          onClick={() => reconnect(match.id)}
                         >
                           {!user.verified
                             ? "Verify to reconnect"
-                            : match.reconnectable
-                              ? "Pay to reconnect"
-                              : "Unavailable"}
+                            : !match.reconnectable
+                              ? "Unavailable"
+                              : match.reconnect_state === "PENDING"
+                                ? "Request sent"
+                                : match.reconnect_state === "ACCEPTED"
+                                  ? "Reconnected"
+                                  : match.reconnect_state
+                                    ? "Declined"
+                                    : "Reconnect"}
                         </button>
                       </article>
                     ))
@@ -2444,25 +2551,9 @@ export function App() {
                       </span>
                       <button
                         className="button small"
-                        disabled={r.kind === "RECONNECT"}
-                        title={
-                          r.kind === "RECONNECT"
-                            ? "Paid reconnect checkout is not configured yet"
-                            : undefined
-                        }
-                        onClick={() =>
-                          act(async () => {
-                            const result = await api(
-                              `/requests/${r.id}/respond`,
-                              "POST",
-                              { accept: true },
-                            );
-                            await loadSocial();
-                            if (result.roomId) await openRoom(result.roomId);
-                          })
-                        }
+                        onClick={() => respondRequest(r.id, true)}
                       >
-                        {r.kind === "RECONNECT" ? "Unavailable" : "Accept"}
+                        Accept
                       </button>
                       <button
                         className="text-button"
@@ -2575,6 +2666,7 @@ export function App() {
                           .map((s) => s.trim())
                           .filter(Boolean),
                         aslVisibility: field(f, "visibility"),
+                        quickChatAvatar: field(f, "quickChatAvatar") || "photo",
                       });
                       setUser(r);
                       notify("Profile saved.");
@@ -2621,11 +2713,48 @@ export function App() {
                     >
                       <option value="private">Private</option>
                       <option value="contacts_only">Contacts only</option>
-                      <option value="public">
-                        Share in rooms and after a quick chat
-                      </option>
+                      <option value="public">Share in group rooms</option>
                     </select>
                   </label>
+                  <p className="form-note">
+                    This applies to group rooms. In quick chat your name, age,
+                    sex and location are always shown after five messages each.
+                  </p>
+                  <fieldset className="avatar-choice">
+                    <legend>Quick chat picture</legend>
+                    <p className="form-note">
+                      After ten messages each, the other person sees this.
+                    </p>
+                    <div className="avatar-choice-grid">
+                      {["photo", ...presetAvatarIds].map((id) => (
+                        <label className="avatar-choice-option" key={id}>
+                          <input
+                            type="radio"
+                            name="quickChatAvatar"
+                            value={id}
+                            aria-label={
+                              isPresetAvatar(id)
+                                ? presetAvatarLabel(id)
+                                : "My photo"
+                            }
+                            defaultChecked={
+                              (isPresetAvatar(user.profile.quickChatAvatar)
+                                ? user.profile.quickChatAvatar
+                                : "photo") === id
+                            }
+                          />
+                          {isPresetAvatar(id) ? (
+                            <PresetAvatar id={id} />
+                          ) : (
+                            <span className="avatar">
+                              {user.displayName[0]}
+                            </span>
+                          )}
+                          {!isPresetAvatar(id) && <span>My photo</span>}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <p className="form-note">
                     Your email is never shown to other members. Share only an
                     approximate region.
@@ -2688,7 +2817,7 @@ export function App() {
               <button
                 className="button secondary small chat-back-button"
                 aria-label="Back to rooms"
-                onClick={() => choosePage(page)}
+                onClick={() => choosePage(page, false)}
               >
                 <ChevronLeft size={18} /> Back
               </button>
@@ -2743,10 +2872,7 @@ export function App() {
             <div className="chat-layout">
               <div className="chat-main">
                 {active.type === "STRANGER" && user && !active.asl_revealed && (
-                  <QuickChatProgress
-                    userId={user.id}
-                    progress={active.aslProgress || []}
-                  />
+                  <QuickChatKeepChatting progress={active.aslProgress || []} />
                 )}
                 {active.type === "STRANGER" &&
                   peers.length > 0 &&
@@ -2920,10 +3046,6 @@ export function App() {
                       aslRevealed={Boolean(active.asl_revealed)}
                       participants={active.participants || []}
                       sharing={active.pictureSharing}
-                      busy={busy}
-                      onDecision={(decision, pictureId) =>
-                        decidePictureSharing(active.id, decision, pictureId)
-                      }
                     />
                   )}
                   {typing && <p className="typing">Someone is typing…</p>}

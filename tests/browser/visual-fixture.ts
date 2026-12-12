@@ -132,7 +132,12 @@ export async function visualFixture(context: BrowserContext, signedIn = true) {
           reconnectable: true,
         },
       ];
-    else if (path === "/api/blocks" || path === "/api/calls") response = [];
+    else if (
+      path === "/api/blocks" ||
+      path === "/api/calls" ||
+      path === "/api/requests/sent"
+    )
+      response = [];
     else if (path === "/api/admin/dashboard")
       response = {
         users: 128,
