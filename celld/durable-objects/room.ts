@@ -2,10 +2,9 @@ import {
   currentPicture,
   pictureById,
 } from "../features/profile-pictures/state";
-import { pictureSharingDecisionSchema } from "@charoo/contracts";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
-import { messageSchema, z } from "@charoo/contracts";
+import { messageSchema, quickChatAvatar, z } from "@charoo/contracts";
 import {
   all,
   first,
@@ -37,8 +36,6 @@ type Participant = {
   last_message_at: string | null;
   read_at: string | null;
   presence_until: number;
-  picture_decision?: "declined" | "approved";
-  picture_id?: string;
   removed_reason?: string | null;
   removed_at?: string | null;
 };
@@ -232,42 +229,50 @@ export class Room extends DurableObject<Env> {
     }
     return false;
   }
+  // FR-12 (PD-03): at ten qualifying messages each, every participant's chosen
+  // picture is shown to the other: their current profile photo, or the premade
+  // avatar they picked. There is no consent step.
   private async pictureSharing(actor: Actor) {
-    const self = this.participant(actor.userId)!,
-      picture = await currentPicture(this.env, actor.userId);
-    const participants: { id: string; url: string }[] = [];
+    const picture = await currentPicture(this.env, actor.userId);
+    const participants: { id: string; url?: string; preset?: string }[] = [];
     const eligible = this.disclosureEligible(10);
     if (eligible)
       for (const p of this.people()) {
-        if (p.picture_decision !== "approved" || !p.picture_id) continue;
+        if (p.state !== "JOINED") continue;
         try {
           await user(this.env, p.user_id);
         } catch {
           continue;
         }
-        const approved = await pictureById(this.env, p.picture_id);
-        if (approved?.state === "APPROVED" && approved.owner_id === p.user_id)
+        const choice = await this.avatarChoice(p.user_id);
+        if (choice !== "photo") {
+          participants.push({ id: p.user_id, preset: choice });
+          continue;
+        }
+        const shown = await currentPicture(this.env, p.user_id);
+        if (shown)
           participants.push({
             id: p.user_id,
-            url: `/api/rooms/${this.meta().id}/pictures/${p.user_id}/content?pictureId=${approved.id}`,
+            url: `/api/rooms/${this.meta().id}/pictures/${p.user_id}/content?pictureId=${shown.id}`,
           });
       }
     return {
       eligible,
       self: {
         hasPicture: !!picture,
-        pictureId: picture?.id || null,
-        previewUrl: picture
-          ? `/api/profile/picture/content?pictureId=${picture.id}`
-          : null,
-        decision:
-          self.picture_decision === "approved" &&
-          self.picture_id !== picture?.id
-            ? "pending"
-            : self.picture_decision || "pending",
+        avatar: await this.avatarChoice(actor.userId),
       },
       participants,
     };
+  }
+  private async avatarChoice(userId: string): Promise<string> {
+    const raw = await first(this.env, "SELECT profile FROM users WHERE id=?", [
+      userId,
+    ]);
+    const parsed = quickChatAvatar.safeParse(
+      raw ? JSON.parse(raw.profile).quickChatAvatar : undefined,
+    );
+    return parsed.success ? parsed.data : "photo";
   }
   private async wake(retryDelay = 1000) {
     const r = this.meta(),
@@ -571,69 +576,19 @@ export class Room extends DurableObject<Env> {
             await this.flush();
           }
           return this.snapshot(actor);
-        case "picture.share": {
-          const b = pictureSharingDecisionSchema.parse(input);
-          requireThat(
-            this.disclosureEligible(10),
-            409,
-            "Picture sharing is not available yet",
-          );
-          const picture = await currentPicture(env, u.id);
-          if (b.decision === "approved")
-            requireThat(
-              picture && picture.id === b.pictureId,
-              409,
-              "Your profile picture changed. Review it before sharing.",
-            );
-          await this.permit(actor);
-          this.ctx.storage.transactionSync(() => {
-            this.membership(u.id);
-            requireThat(
-              this.disclosureEligible(10),
-              409,
-              "Picture sharing is not available yet",
-            );
-            const p = this.participant(u.id)!;
-            // Once approved, a dismissed or delayed decline cannot revoke the saved choice.
-            if (
-              p.picture_decision === "approved" &&
-              p.picture_id === picture?.id
-            )
-              return;
-            if (
-              p.picture_decision === b.decision &&
-              (b.decision !== "approved" || p.picture_id === picture?.id)
-            )
-              return;
-            p.picture_decision = b.decision;
-            if (b.decision === "approved") p.picture_id = picture!.id;
-            this.saveParticipant(p);
-            this.changed();
-            this.event(
-              b.decision === "approved" ? "picture.shared" : "room.changed",
-            );
-          });
-          await this.wake();
-          await this.flush();
-          return this.snapshot(actor);
-        }
         case "picture.download": {
           requireThat(this.disclosureEligible(10), 404, "Picture unavailable");
           const p = this.participant(input.userId);
-          requireThat(
-            p?.state === "JOINED" &&
-              p.picture_decision === "approved" &&
-              p.picture_id,
-            404,
-            "Picture unavailable",
-          );
+          requireThat(p?.state === "JOINED", 404, "Picture unavailable");
           await user(env, p.user_id);
-          const picture = await pictureById(env, p.picture_id);
+          // A person who chose a premade avatar never exposes their photo.
           requireThat(
-            picture?.state === "APPROVED" && picture.owner_id === p.user_id,
+            (await this.avatarChoice(p.user_id)) === "photo",
             404,
             "Picture unavailable",
           );
+          const picture = await currentPicture(env, p.user_id);
+          requireThat(picture, 404, "Picture unavailable");
           requireThat(
             !input.pictureId || input.pictureId === picture.id,
             409,
@@ -1259,6 +1214,48 @@ export class Room extends DurableObject<Env> {
       ? `${this.env.WEB_ORIGIN}/#room=${await decrypt(r.invite.ciphertext, this.env.MESSAGE_KEY, `room-invite:${r.id}`)}`
       : null;
   }
+  // Group rooms honour each owner's ASL visibility preference. In a quick chat
+  // the profile is mandatory (PD-03), so the preference does not apply; only an
+  // unavailable (expired, banned or suspended) account is hidden.
+  private async aslVisible(
+    actor: Actor,
+    u: { id: string; profile: any },
+    quickChat: boolean,
+  ) {
+    if (quickChat) {
+      try {
+        await user(this.env, u.id);
+        return true;
+      } catch (error) {
+        if (error instanceof HttpError && [401, 403].includes(error.status))
+          return false;
+        throw error;
+      }
+    }
+    let visible = u.id === actor.userId || u.profile.aslVisibility === "public";
+    if (u.profile.aslVisibility === "contacts_only") {
+      const [a, b] = [u.id, actor.userId].sort();
+      visible = !!(await first(
+        this.env,
+        "SELECT 1 FROM contacts WHERE user_a=? AND user_b=?",
+        [a, b],
+      ));
+    }
+    return visible;
+  }
+  // Quick-chat participants are "Stranger" until ASL unlocks; then the other
+  // person's display name replaces it (only if their visibility allows).
+  private displayName(
+    r: RoomRecord,
+    actor: Actor,
+    u: { id: string; display_name: string },
+    visible: boolean,
+  ) {
+    if (r.type !== "STRANGER") return u.display_name;
+    return r.asl_revealed && visible && u.id !== actor.userId
+      ? u.display_name
+      : "Stranger";
+  }
   private async snapshot(actor: Actor) {
     const r = await this.permit(actor),
       people = this.people()
@@ -1272,28 +1269,10 @@ export class Room extends DurableObject<Env> {
       ]);
       if (!raw) continue;
       const u = { ...raw, profile: JSON.parse(raw.profile) };
-      let visible =
-        u.id === actor.userId || u.profile.aslVisibility === "public";
-      if (u.profile.aslVisibility === "contacts_only") {
-        const [a, b] = [u.id, actor.userId].sort();
-        visible = !!(await first(
-          this.env,
-          "SELECT 1 FROM contacts WHERE user_a=? AND user_b=?",
-          [a, b],
-        ));
-      }
-      if (r.type === "STRANGER" && visible) {
-        try {
-          await user(this.env, u.id);
-        } catch (error) {
-          if (error instanceof HttpError && [401, 403].includes(error.status))
-            visible = false;
-          else throw error;
-        }
-      }
+      const visible = await this.aslVisible(actor, u, r.type === "STRANGER");
       profiles.push({
         id: u.id,
-        name: r.type === "STRANGER" ? "Stranger" : u.display_name,
+        name: this.displayName(r, actor, u, visible),
         verified: !!u.verified,
         online: p.presence_until > Date.now(),
         mutedUntil:
@@ -1370,7 +1349,8 @@ export class Room extends DurableObject<Env> {
         pos?.id || null,
       ),
       next = rows.length === 50 ? cursor(rows.at(-1)!) : null,
-      resultRows = [];
+      resultRows = [],
+      names = new Map<string, string>();
     const reactions = this.rows("SELECT * FROM charoo_reactions"),
       readers = this.people();
     for (const m of rows.reverse()) {
@@ -1379,11 +1359,7 @@ export class Room extends DurableObject<Env> {
         (await blocked(this.env, actor.userId, m.sender_id))
       )
         continue;
-      const sender = await first(
-        this.env,
-        "SELECT display_name FROM users WHERE id=?",
-        [m.sender_id],
-      );
+      const sender = await this.sender(actor, r, m.sender_id, names);
       const grouped: Record<string, string[]> = {};
       for (const x of reactions)
         if (x.message_id === m.id) (grouped[x.emoji] ??= []).push(x.user_id);
@@ -1391,15 +1367,12 @@ export class Room extends DurableObject<Env> {
         id: m.id,
         roomId: r.id,
         senderId: m.sender_id,
-        name:
-          r.type === "STRANGER"
-            ? "Stranger"
-            : sender?.display_name || "Former member",
+        name: sender,
         text: await decrypt(m.ciphertext, this.env.MESSAGE_KEY, r.id),
         createdAt: m.created_at,
         clientMessageId: m.client_message_id,
         replyTo: m.reply_to,
-        replyPreview: await this.replyPreview(actor, r, m.reply_to),
+        replyPreview: await this.replyPreview(actor, r, m.reply_to, names),
         attachmentId: m.attachment_id,
         reactions: grouped,
         readBy: ["STRANGER", "PRIVATE", "CONTACT"].includes(r.type)
@@ -1417,10 +1390,35 @@ export class Room extends DurableObject<Env> {
     await this.permit(actor);
     return { messages: resultRows, next };
   }
+  private async sender(
+    actor: Actor,
+    r: RoomRecord,
+    senderId: string,
+    cache: Map<string, string>,
+  ) {
+    const hit = cache.get(senderId);
+    if (hit !== undefined) return hit;
+    const raw = await first(this.env, "SELECT * FROM users WHERE id=?", [
+      senderId,
+    ]);
+    let name = r.type === "STRANGER" ? "Stranger" : "Former member";
+    if (raw) {
+      const u = { ...raw, profile: JSON.parse(raw.profile) };
+      name = this.displayName(
+        r,
+        actor,
+        u,
+        r.type === "STRANGER" && (await this.aslVisible(actor, u, true)),
+      );
+    }
+    cache.set(senderId, name);
+    return name;
+  }
   private async replyPreview(
     actor: Actor,
     room: RoomRecord,
     replyTo: string | null,
+    names: Map<string, string>,
   ) {
     if (!replyTo) return null;
     const target = this.rows(
@@ -1433,20 +1431,14 @@ export class Room extends DurableObject<Env> {
       (await blocked(this.env, actor.userId, target.sender_id))
     )
       return null;
-    const sender = await first(
-      this.env,
-      "SELECT display_name FROM users WHERE id=?",
-      [target.sender_id],
-    );
+    const name =
+      room.type === "STRANGER" && target.sender_id === actor.userId
+        ? "You"
+        : await this.sender(actor, room, target.sender_id, names);
     return {
       id: target.id,
       senderId: target.sender_id,
-      name:
-        room.type === "STRANGER"
-          ? target.sender_id === actor.userId
-            ? "You"
-            : "Stranger"
-          : sender?.display_name || "Former member",
+      name,
       text: await decrypt(target.ciphertext, this.env.MESSAGE_KEY, room.id),
     };
   }

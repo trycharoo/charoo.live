@@ -1,3 +1,4 @@
+import { profileSchema } from "@charoo/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../celld/http/app";
 import { iso, roomStub, type Actor } from "../celld/shared/data";
@@ -120,27 +121,95 @@ async function addPicture(f: Fixture, owner: Guest, value = 7) {
   );
   return { ...picture, bytes: new Uint8Array(12).fill(value) };
 }
-async function share(
-  chat: Chat,
-  owner: Guest,
-  decision: "approved" | "declined",
-) {
-  const state = await snapshot(chat, owner);
-  return chat.room.command(owner.actor, "picture.share", {
-    decision,
-    ...(decision === "approved"
-      ? {
-          pictureId: state.pictureSharing.self.pictureId || crypto.randomUUID(),
-        }
-      : {}),
-  });
-}
 async function makeEligible(chat: Chat) {
   await send(chat, chat.a, 10);
   await send(chat, chat.b, 10);
 }
 
 describe("FR-12 quick-chat disclosure", () => {
+  it("replaces Stranger with each person's name after ASL unlocks, regardless of visibility", async () => {
+    const chat = await quickChat();
+    await setProfile(chat.f, chat.a.actor, "public");
+    await setProfile(chat.f, chat.b.actor, "private");
+    for (const [owner, name] of [
+      [chat.a, "Alex Rivera"],
+      [chat.b, "Sam Cruz"],
+    ] as const)
+      await chat.f.db
+        .prepare("UPDATE users SET display_name=? WHERE id=?")
+        .bind(name, owner.actor.userId)
+        .run();
+    await send(chat, chat.a, 4);
+    await send(chat, chat.b, 4);
+    const names = async (owner: Guest) => {
+      const snap = await snapshot(chat, owner);
+      const list = unwrap(await chat.room.command(owner.actor, "messages"));
+      return {
+        people: snap.participants.map((p: any) => p.name),
+        senders: new Set(list.messages.map((m: any) => m.name)),
+      };
+    };
+    // Before both reach five, nobody is named.
+    expect((await names(chat.b)).people).toEqual(["Stranger", "Stranger"]);
+    await send(chat, chat.a, 1);
+    await send(chat, chat.b, 1);
+    // Each person sees the other's name; their own stays "Stranger".
+    const seenByB = await names(chat.b);
+    expect(seenByB.people).toContain("Alex Rivera");
+    expect(seenByB.people).not.toContain("Sam Cruz");
+    expect([...seenByB.senders].sort()).toEqual(["Alex Rivera", "Stranger"]);
+    const seenByA = await names(chat.a);
+    expect(seenByA.people).toContain("Sam Cruz");
+    expect(seenByA.people).not.toContain("Alex Rivera");
+  });
+
+  it("shows a chosen premade avatar instead of the photo, and never serves that photo", async () => {
+    const chat = await quickChat();
+    await addPicture(chat.f, chat.a);
+    await addPicture(chat.f, chat.b, 9);
+    const row = await chat.f.db
+      .prepare("SELECT profile FROM users WHERE id=?")
+      .bind(chat.a.actor.userId)
+      .first();
+    await chat.f.db
+      .prepare("UPDATE users SET profile=? WHERE id=?")
+      .bind(
+        JSON.stringify({
+          ...JSON.parse(row.profile),
+          quickChatAvatar: "sneaker-shark",
+        }),
+        chat.a.actor.userId,
+      )
+      .run();
+    await send(chat, chat.a, 9);
+    await send(chat, chat.b, 9);
+    expect((await snapshot(chat, chat.b)).pictureSharing.participants).toEqual(
+      [],
+    );
+    await send(chat, chat.a, 1);
+    await send(chat, chat.b, 1);
+    const seenByB = (await snapshot(chat, chat.b)).pictureSharing;
+    expect(
+      seenByB.participants.find((p: any) => p.id === chat.a.actor.userId),
+    ).toEqual({ id: chat.a.actor.userId, preset: "sneaker-shark" });
+    expect(seenByB.self.avatar).toBe("photo");
+    // A's photo is never retrievable, even by direct URL; B's photo still is.
+    expect(
+      (
+        await http(
+          chat.f,
+          `/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content`,
+          chat.b,
+        )
+      ).status,
+    ).toBe(404);
+    const seenByA = (await snapshot(chat)).pictureSharing;
+    const bShown = seenByA.participants.find(
+      (p: any) => p.id === chat.b.actor.userId,
+    );
+    expect((await http(chat.f, bShown.url, chat.a)).status).toBe(200);
+  });
+
   it.each(["expired", "banned", "suspended"] as const)(
     "hides an unavailable owner's public ASL before cleanup (%s)",
     async (state) => {
@@ -203,7 +272,7 @@ describe("FR-12 quick-chat disclosure", () => {
     },
   );
 
-  it("reveals permitted ASL at five each without room-age or legacy setting gates", async () => {
+  it("reveals ASL at five each regardless of visibility, without room-age or legacy setting gates", async () => {
     const chat = await quickChat();
     await setProfile(chat.f, chat.a.actor, "public");
     await setProfile(chat.f, chat.b.actor, "private");
@@ -226,16 +295,14 @@ describe("FR-12 quick-chat disclosure", () => {
     const a = await snapshot(chat),
       b = await snapshot(chat, chat.b);
     expect(a.asl_revealed).toBe(true);
-    expect(
-      a.participants.find((p: any) => p.id === chat.b.actor.userId).asl,
-    ).toBeNull();
-    expect(
-      b.participants.find((p: any) => p.id === chat.a.actor.userId).asl,
-    ).toEqual({
-      age: 25,
-      gender: "Woman",
-      region: "Manila",
-    });
+    // Quick chat shows the profile regardless of the ASL visibility setting.
+    for (const [snap, other] of [
+      [a, chat.b],
+      [b, chat.a],
+    ] as const)
+      expect(
+        snap.participants.find((p: any) => p.id === other.actor.userId).asl,
+      ).toEqual({ age: 25, gender: "Woman", region: "Manila" });
     expect(a.pictureSharing.eligible).toBe(false);
     expect(a.pictureSharing.participants).toEqual([]);
   });
@@ -275,12 +342,7 @@ describe("FR-12 quick-chat disclosure", () => {
     const state = await snapshot(chat);
     expect(state.asl_revealed).toBe(true);
     expect(state.pictureSharing.eligible).toBe(false);
-    expect(
-      await chat.room.command(chat.a.actor, "picture.share", {
-        decision: "approved",
-        pictureId: crypto.randomUUID(),
-      }),
-    ).toMatchObject({ ok: false });
+    expect(state.pictureSharing.participants).toEqual([]);
   });
 
   it("does not count stable-ID retries, repeated content, short messages, rapid sends or failed writes", async () => {
@@ -339,64 +401,46 @@ describe("FR-12 quick-chat disclosure", () => {
     expect((await snapshot(chat)).asl_revealed).toBe(false);
   });
 
-  it("keeps both pictures private until independent owner approval and persists later sharing", async () => {
+  it("shows both pictures automatically at ten each, with no consent step and not before", async () => {
     const chat = await quickChat();
     const aPicture = await addPicture(chat.f, chat.a);
-    await addPicture(chat.f, chat.b, 9);
-    expect(await share(chat, chat.a, "approved")).toMatchObject({ ok: false });
-    await makeEligible(chat);
+    const bPicture = await addPicture(chat.f, chat.b, 9);
+    await send(chat, chat.a, 10);
+    await send(chat, chat.b, 9);
     for (const viewer of [chat.a, chat.b]) {
+      const early = await snapshot(chat, viewer);
+      expect(early.pictureSharing.eligible).toBe(false);
+      expect(early.pictureSharing.participants).toEqual([]);
+      const other = viewer === chat.a ? chat.b : chat.a;
+      expect(
+        (
+          await http(
+            chat.f,
+            `/rooms/${chat.roomId}/pictures/${other.actor.userId}/content`,
+            viewer,
+          )
+        ).status,
+      ).toBe(404);
+    }
+    await send(chat, chat.b, 1);
+    for (const [viewer, owner, picture] of [
+      [chat.b, chat.a, aPicture],
+      [chat.a, chat.b, bPicture],
+    ] as const) {
       const state = await snapshot(chat, viewer);
       expect(state.pictureSharing).toMatchObject({
         eligible: true,
-        self: { hasPicture: true, decision: "pending" },
-        participants: [],
+        self: { hasPicture: true },
       });
-      expect(JSON.stringify(state.pictureSharing.participants)).not.toContain(
-        "/content",
+      expect(state.pictureSharing.self).not.toHaveProperty("decision");
+      const shown = state.pictureSharing.participants.find(
+        (p: any) => p.id === owner.actor.userId,
       );
-      const denied = await http(
-        chat.f,
-        `/rooms/${chat.roomId}/pictures/${viewer.actor.userId}/content`,
-        viewer === chat.a ? chat.b : chat.a,
+      expect(shown.url).toBe(
+        `/api/rooms/${chat.roomId}/pictures/${owner.actor.userId}/content?pictureId=${picture.id}`,
       );
-      expect(denied.status).toBe(404);
+      expect((await http(chat.f, shown.url, viewer)).status).toBe(200);
     }
-    unwrap(await share(chat, chat.a, "approved"));
-    unwrap(await share(chat, chat.b, "declined"));
-    unwrap(await share(chat, chat.b, "declined"));
-    const a = await snapshot(chat),
-      b = await snapshot(chat, chat.b);
-    expect(
-      b.pictureSharing.participants.find(
-        (p: any) => p.id === chat.a.actor.userId,
-      ).url,
-    ).toBe(
-      `/api/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content?pictureId=${aPicture.id}`,
-    );
-    expect(
-      a.pictureSharing.participants.some(
-        (p: any) => p.id === chat.b.actor.userId,
-      ),
-    ).toBe(false);
-    expect(b.pictureSharing.self.decision).toBe("declined");
-    chat.room = chat.f.rooms.restart(`charoo:${chat.roomId}`);
-    await send(chat, chat.a, 1);
-    expect((await snapshot(chat, chat.b)).pictureSharing.self.decision).toBe(
-      "declined",
-    );
-    const before = (await snapshot(chat)).aslProgress;
-    unwrap(await share(chat, chat.b, "approved"));
-    expect((await snapshot(chat)).aslProgress).toEqual(before);
-    expect(
-      (await snapshot(chat)).pictureSharing.participants.find(
-        (p: any) => p.id === chat.b.actor.userId,
-      ),
-    ).toHaveProperty("url");
-    chat.room = chat.f.rooms.restart(`charoo:${chat.roomId}`);
-    expect((await snapshot(chat, chat.b)).pictureSharing.self.decision).toBe(
-      "approved",
-    );
   });
 
   it("notifies both at ten each when only one has a picture, without inventing a missing picture", async () => {
@@ -411,59 +455,43 @@ describe("FR-12 quick-chat disclosure", () => {
     expect(b.pictureSharing).toMatchObject({
       eligible: true,
       self: { hasPicture: false },
-      participants: [],
     });
-    expect(await share(chat, chat.b, "approved")).toMatchObject({ ok: false });
-    expect((await snapshot(chat)).pictureSharing.participants).toEqual([]);
+    expect(b.pictureSharing.participants.map((p: any) => p.id)).toEqual([
+      chat.a.actor.userId,
+    ]);
+    expect(
+      (
+        await http(
+          chat.f,
+          `/rooms/${chat.roomId}/pictures/${chat.b.actor.userId}/content`,
+          chat.a,
+        )
+      ).status,
+    ).toBe(404);
   });
 
-  it("does not let a stale picture prompt approve a replacement picture", async () => {
+  it("serves the owner's latest picture and rejects a stale URL after a replacement", async () => {
     const chat = await quickChat();
-    const original = await addPicture(chat.f, chat.a);
+    await addPicture(chat.f, chat.a);
     await makeEligible(chat);
-    const prompt = (await snapshot(chat)).pictureSharing.self;
-    expect(prompt.pictureId).toBe(original.id);
-    await addPicture(chat.f, chat.a, 11);
-    expect(
-      await chat.room.command(chat.a.actor, "picture.share", {
-        decision: "approved",
-        pictureId: prompt.pictureId,
-      }),
-    ).toMatchObject({ ok: false });
-    expect((await snapshot(chat, chat.b)).pictureSharing.participants).toEqual(
-      [],
-    );
-    unwrap(await share(chat, chat.a, "approved"));
-    const previousUrl = (
-      await snapshot(chat, chat.b)
-    ).pictureSharing.participants.find(
-      (p: any) => p.id === chat.a.actor.userId,
-    ).url;
+    const urlFor = async () =>
+      (await snapshot(chat, chat.b)).pictureSharing.participants.find(
+        (p: any) => p.id === chat.a.actor.userId,
+      ).url;
+    const previousUrl = await urlFor();
     await addPicture(chat.f, chat.a, 13);
-    const response = await http(
-      chat.f,
-      `/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content`,
-      chat.b,
-    );
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    unwrap(await share(chat, chat.a, "approved"));
-    const latestUrl = (
-      await snapshot(chat, chat.b)
-    ).pictureSharing.participants.find(
-      (p: any) => p.id === chat.a.actor.userId,
-    ).url;
+    const latestUrl = await urlFor();
     expect(latestUrl).not.toBe(previousUrl);
     expect((await http(chat.f, previousUrl, chat.b)).status).toBe(409);
     expect((await http(chat.f, latestUrl, chat.b)).status).toBe(200);
   });
 
   it.each(["leave", "block", "expiry"] as const)(
-    "revokes stale approvals and picture retrieval after %s",
+    "revokes picture retrieval after %s",
     async (revocation) => {
       const chat = await quickChat();
-      const picture = await addPicture(chat.f, chat.a);
+      await addPicture(chat.f, chat.a);
       await makeEligible(chat);
-      unwrap(await share(chat, chat.a, "approved"));
       const path = `/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content`;
       expect((await http(chat.f, path, chat.b)).status).toBe(200);
       if (revocation === "leave")
@@ -485,12 +513,6 @@ describe("FR-12 quick-chat disclosure", () => {
           .prepare("UPDATE charoo_meta SET data=?")
           .run(JSON.stringify(meta));
       }
-      expect(
-        await chat.room.command(chat.a.actor, "picture.share", {
-          decision: "approved",
-          pictureId: picture.id,
-        }),
-      ).toMatchObject({ ok: false });
       expect((await http(chat.f, path, chat.b)).status).toBeGreaterThanOrEqual(
         400,
       );
@@ -510,7 +532,6 @@ describe("FR-12 quick-chat disclosure", () => {
         expect(fresh.aslProgress.every((p: any) => p.count === 0)).toBe(true);
         expect(fresh.pictureSharing).toMatchObject({
           eligible: false,
-          self: { decision: "pending" },
           participants: [],
         });
       }
@@ -521,7 +542,6 @@ describe("FR-12 quick-chat disclosure", () => {
     const chat = await quickChat();
     await addPicture(chat.f, chat.a);
     await makeEligible(chat);
-    unwrap(await share(chat, chat.a, "approved"));
     const get = chat.f.env.MEDIA.get.bind(chat.f.env.MEDIA);
     vi.spyOn(chat.f.env.MEDIA, "get").mockImplementation(async (key) => {
       const object = await get(key);
@@ -558,7 +578,6 @@ describe("FR-12 quick-chat disclosure", () => {
     const chat = await quickChat();
     await addPicture(chat.f, chat.a);
     await makeEligible(chat);
-    unwrap(await share(chat, chat.a, "approved"));
     await chat.f.db
       .prepare("UPDATE users SET guest_expires_at=? WHERE id=?")
       .bind(iso(Date.now() - 1), chat.a.actor.userId)
@@ -577,38 +596,49 @@ describe("FR-12 quick-chat disclosure", () => {
     );
   });
 
-  it("rejects outsider picture retrieval and share attempts, and enforces HTTP CSRF", async () => {
+  it("rejects outsider and unauthenticated picture retrieval, and no longer exposes a consent endpoint", async () => {
     const chat = await quickChat();
     const outsider = await chat.f.guest();
     const picture = await addPicture(chat.f, chat.a);
     await makeEligible(chat);
-    unwrap(await share(chat, chat.a, "approved"));
     const path = `/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content`;
     expect((await http(chat.f, path)).status).toBe(401);
     expect((await http(chat.f, path, outsider)).status).toBeGreaterThanOrEqual(
       400,
     );
-    const sharePath = `/rooms/${chat.roomId}/picture-sharing`;
-    expect(
-      (
-        await http(chat.f, sharePath, outsider, "POST", {
-          decision: "approved",
-          pictureId: picture.id,
-        })
-      ).status,
-    ).toBeGreaterThanOrEqual(400);
     expect(
       (
         await http(
           chat.f,
-          sharePath,
+          `/rooms/${chat.roomId}/picture-sharing`,
           chat.a,
           "POST",
           { decision: "approved", pictureId: picture.id },
-          { "X-CSRF-Token": "" },
         )
       ).status,
-    ).toBe(403);
+    ).toBe(404);
+  });
+});
+
+describe("FR-12 quick-chat avatar choice contract", () => {
+  const base = {
+    displayName: "Alex",
+    age: null,
+    gender: "",
+    region: "",
+    bio: "",
+    interests: [],
+    aslVisibility: "private" as const,
+  };
+  it("defaults to the photo and accepts only allowlisted premade avatars", () => {
+    expect(profileSchema.parse(base).quickChatAvatar).toBe("photo");
+    expect(
+      profileSchema.parse({ ...base, quickChatAvatar: "sneaker-shark" })
+        .quickChatAvatar,
+    ).toBe("sneaker-shark");
+    expect(
+      profileSchema.safeParse({ ...base, quickChatAvatar: "../etc" }).success,
+    ).toBe(false);
   });
 });
 

@@ -9,7 +9,7 @@ const image = Buffer.from(
 );
 const file = { name: "profile.png", mimeType: "image/png", buffer: image };
 const savedNotice =
-  "Profile picture saved. You choose whether to share it in each quick chat.";
+  "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.";
 
 async function openProfile(page: Page) {
   await page.goto("/");

@@ -3,7 +3,16 @@ import { RoomSidebar } from "./RoomSidebar";
 import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
-import { QuickChatDisclosure, QuickChatProgress } from "./QuickChatDisclosure";
+import {
+  PresetAvatar,
+  isPresetAvatar,
+  presetAvatarIds,
+  presetAvatarLabel,
+} from "./PresetAvatar";
+import {
+  QuickChatDisclosure,
+  QuickChatKeepChatting,
+} from "./QuickChatDisclosure";
 import { useTheme } from "./useTheme";
 import {
   useEffect,
@@ -160,6 +169,7 @@ const profileFromForm = (
   bio: "",
   interests: [],
   aslVisibility: "private",
+  quickChatAvatar: "photo",
   ...previous,
   displayName: field(form, "displayName").trim(),
   age: field(form, "age") ? Number(field(form, "age")) : null,
@@ -1129,37 +1139,6 @@ export function App() {
         text: `Attachment: ${file.name}`,
         attachmentId: init.id,
       });
-    });
-  }
-  async function decidePictureSharing(
-    roomId: string,
-    decision: "approved" | "declined",
-    pictureId?: string,
-  ) {
-    if (
-      activeRef.current?.id !== roomId ||
-      activeRef.current.type !== "STRANGER"
-    )
-      return;
-    await act(async () => {
-      try {
-        const snapshot = await api(`/rooms/${roomId}/picture-sharing`, "POST", {
-          decision,
-          ...(decision === "approved" ? { pictureId } : {}),
-        });
-        if (activeRef.current?.id !== roomId) return;
-        setActive(snapshot);
-        activeRef.current = snapshot;
-      } catch (error) {
-        if (activeRef.current?.id === roomId) {
-          const snapshot = await api(`/rooms/${roomId}`).catch(() => null);
-          if (snapshot && activeRef.current?.id === roomId) {
-            setActive(snapshot);
-            activeRef.current = snapshot;
-          }
-        }
-        throw error;
-      }
     });
   }
   const nav: [Page, string, ReactNode][] = [
@@ -2460,6 +2439,7 @@ export function App() {
                           .map((s) => s.trim())
                           .filter(Boolean),
                         aslVisibility: field(f, "visibility"),
+                        quickChatAvatar: field(f, "quickChatAvatar") || "photo",
                       });
                       setUser(r);
                       notify("Profile saved.");
@@ -2506,11 +2486,48 @@ export function App() {
                     >
                       <option value="private">Private</option>
                       <option value="contacts_only">Contacts only</option>
-                      <option value="public">
-                        Share in rooms and after a quick chat
-                      </option>
+                      <option value="public">Share in group rooms</option>
                     </select>
                   </label>
+                  <p className="form-note">
+                    This applies to group rooms. In quick chat your name, age,
+                    sex and location are always shown after five messages each.
+                  </p>
+                  <fieldset className="avatar-choice">
+                    <legend>Quick chat picture</legend>
+                    <p className="form-note">
+                      After ten messages each, the other person sees this.
+                    </p>
+                    <div className="avatar-choice-grid">
+                      {["photo", ...presetAvatarIds].map((id) => (
+                        <label className="avatar-choice-option" key={id}>
+                          <input
+                            type="radio"
+                            name="quickChatAvatar"
+                            value={id}
+                            aria-label={
+                              isPresetAvatar(id)
+                                ? presetAvatarLabel(id)
+                                : "My photo"
+                            }
+                            defaultChecked={
+                              (isPresetAvatar(user.profile.quickChatAvatar)
+                                ? user.profile.quickChatAvatar
+                                : "photo") === id
+                            }
+                          />
+                          {isPresetAvatar(id) ? (
+                            <PresetAvatar id={id} />
+                          ) : (
+                            <span className="avatar">
+                              {user.displayName[0]}
+                            </span>
+                          )}
+                          {!isPresetAvatar(id) && <span>My photo</span>}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <p className="form-note">
                     Your email is never shown to other members. Share only an
                     approximate region.
@@ -2628,10 +2645,7 @@ export function App() {
             <div className="chat-layout">
               <div className="chat-main">
                 {active.type === "STRANGER" && user && !active.asl_revealed && (
-                  <QuickChatProgress
-                    userId={user.id}
-                    progress={active.aslProgress || []}
-                  />
+                  <QuickChatKeepChatting progress={active.aslProgress || []} />
                 )}
                 <div className="messages" aria-live="polite">
                   {messageNext && (
@@ -2790,10 +2804,6 @@ export function App() {
                       aslRevealed={Boolean(active.asl_revealed)}
                       participants={active.participants || []}
                       sharing={active.pictureSharing}
-                      busy={busy}
-                      onDecision={(decision, pictureId) =>
-                        decidePictureSharing(active.id, decision, pictureId)
-                      }
                     />
                   )}
                   {typing && <p className="typing">Someone is typing…</p>}

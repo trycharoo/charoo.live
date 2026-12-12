@@ -26,13 +26,7 @@ function snapshot(options: { count?: number; hasPicture?: boolean } = {}) {
     ],
     pictureSharing: {
       eligible: count >= 10,
-      self: {
-        hasPicture: options.hasPicture ?? true,
-        decision: "pending" as "pending" | "declined" | "approved",
-        pictureId: "60000000-0000-4000-8000-000000000001",
-        previewUrl:
-          "/api/profile/picture/content?pictureId=60000000-0000-4000-8000-000000000001",
-      },
+      self: { hasPicture: options.hasPicture ?? true },
       participants: [] as { id: string; url: string }[],
     },
   };
@@ -54,42 +48,64 @@ async function openQuickChat(page: Page) {
   await expect(page.locator(".chat")).toBeVisible();
 }
 
-test("ASL progress is shown above chat and details appear after both qualify", async ({
+test("a keep-chatting hint replaces the progress bar and ASL appears after both qualify", async ({
   page,
   context,
 }) => {
   await visualFixture(context);
-  const room = snapshot({ count: 4 });
-  room.aslProgress[1].count = 5;
+  const room = snapshot({ count: 0 });
+  room.asl_revealed = false;
+  room.aslProgress[0].count = 2;
+  room.aslProgress[1].count = 3;
   await page.route("**/api/match", (route) =>
     route.fulfill({ json: { roomId: room.id } }),
   );
   await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
   await openQuickChat(page);
-  const progress = page.getByLabel("ASL reveal progress", { exact: true });
-  await expect(progress).toContainText("5 qualifying messages each");
-  await expect(progress).toContainText(/You\s*4\/5/);
-  await expect(progress).toContainText(/Stranger\s*5\/5/);
-  await expect(page.getByRole("progressbar", { name: "You" })).toHaveAttribute(
-    "aria-valuenow",
-    "4",
-  );
+  const hint = page.getByText("Keep on chatting to reveal profile", {
+    exact: true,
+  });
+  // No bar at all, and no hint before either participant reaches five.
+  await expect(page.getByLabel("ASL reveal progress")).toHaveCount(0);
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(hint).toHaveCount(0);
+  // One participant reaches five: both are nudged to keep chatting.
+  room.aslProgress[1].count = 5;
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Another hello for you");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(hint).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.locator(".quick-chat-disclosure")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Show my profile picture" }),
   ).toHaveCount(0);
+  // Both reach five: the hint goes away and the permitted ASL is shown.
   room.aslProgress[0].count = 5;
   room.asl_revealed = true;
+  room.participants[0].asl = { age: 27, gender: "Man", region: "Cebu" };
+  room.participants[1].name = "Alex Rivera";
   room.participants[1].asl = { age: 31, gender: "Woman", region: "Manila" };
   await page
     .getByRole("textbox", { name: "Message", exact: true })
     .fill("A new hello for you");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(progress).toHaveCount(0);
+  await expect(hint).toHaveCount(0);
   const sharing = page.getByLabel("Quick chat sharing", { exact: true });
-  await expect(sharing).toContainText(
-    "Stranger: Age 31 · Sex Woman · Location Manila",
+  const card = sharing.getByLabel("Their profile", { exact: true });
+  await expect(card).toContainText(/Name:\s*Alex Rivera/);
+  await expect(card).toContainText(/Age:\s*31/);
+  await expect(card).toContainText(/Sex:\s*Woman/);
+  await expect(card).toContainText(/Location:\s*Manila/);
+  // Before ten each, the picture slot only invites them to keep chatting.
+  await expect(card).toContainText(
+    "Keep chatting to see their profile picture.",
   );
+  await expect(card.getByRole("img")).toHaveCount(0);
+  // Your own ASL is never echoed back to you, in the card or the member list.
+  await expect(page.getByText("Age 27")).toHaveCount(0);
+  await expect(sharing).not.toContainText("Cebu");
   await expect(sharing).not.toContainText(/\d\/5/);
   await expect(
     page.getByRole("button", { name: "Show my profile picture" }),
@@ -173,276 +189,54 @@ test("a sent message is reconciled in its room after navigating away", async ({
   ).toHaveCount(1);
 });
 
-test("declining persists across reopening and sharing later needs explicit approval", async ({
+test("the picture slot invites chatting, then shows the stranger's picture automatically with no consent controls", async ({
   page,
   context,
 }) => {
   await visualFixture(context);
-  const room = snapshot();
-  const decisions: string[] = [];
+  const room = snapshot({ count: 5 });
+  room.participants[1].name = "Alex Rivera";
   await page.route("**/api/match", (route) =>
     route.fulfill({ json: { roomId: room.id } }),
   );
   await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await page.route(`**${roomUrl}/picture-sharing`, (route) => {
-    const body = route.request().postDataJSON();
-    const decision = body.decision;
-    if (decision === "approved")
-      expect(body.pictureId).toBe(room.pictureSharing.self.pictureId);
-    decisions.push(decision);
-    room.pictureSharing.self.decision = decision;
-    return route.fulfill({ json: room });
-  });
   await openQuickChat(page);
-  await expect(
-    page.getByText("Picture sharing is now available.", { exact: true }),
-  ).toHaveCount(1);
-  await page.screenshot({
-    path: ".context/fr12-desktop.png",
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(
-    page.getByRole("button", { name: "Show my profile picture", exact: true }),
-  ).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await expect
-    .poll(() =>
-      page
-        .locator(".sidebar")
-        .evaluate((element) => element.getBoundingClientRect().right),
-    )
-    .toBeLessThanOrEqual(0);
-  await page.screenshot({
-    path: ".context/fr12-mobile.png",
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("button", { name: "Not now", exact: true }).click();
-  await expect(
-    page.getByText("You can show your profile picture whenever you want.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Not now", exact: true }),
-  ).toHaveCount(0);
-  await openQuickChat(page);
-  await expect(
-    page.getByRole("button", { name: "Not now", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Show my profile picture", exact: true }),
-  ).toBeVisible();
+  const card = page.getByLabel("Their profile", { exact: true });
+  await expect(card).toContainText(
+    "Keep chatting to see their profile picture.",
+  );
+  // Ten each, but the stranger has no picture.
+  room.pictureSharing.eligible = true;
   await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await expect(
-    page.getByText("You chose to show your profile picture in this chat.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  expect(decisions).toEqual(["declined", "approved"]);
-});
-
-test("missing pictures show unavailable state and approved peer picture is announced", async ({
-  page,
-  context,
-}) => {
-  await visualFixture(context);
-  const room = snapshot({ hasPicture: false });
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Another message for you");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(card).toContainText("They don’t have a profile picture.");
+  // The stranger's picture is shown automatically.
   room.pictureSharing.participants.push({
     id: visualIds.peer,
     url: `${roomUrl}/pictures/${visualIds.peer}`,
   });
-  await page.route("**/api/match", (route) =>
-    route.fulfill({ json: { roomId: room.id } }),
-  );
-  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await openQuickChat(page);
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Yet another message");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(
-    page.getByText(
-      "You don’t have a profile picture to share. Your picture stays hidden.",
-      { exact: true },
-    ),
+    page.getByText("Alex Rivera is showing you their profile picture.", {
+      exact: true,
+    }),
   ).toBeVisible();
+  await expect(
+    page.getByAltText("Alex Rivera’s profile picture"),
+  ).toHaveAttribute("src", `${roomUrl}/pictures/${visualIds.peer}`);
+  await expect(
+    page.getByText("Your profile picture is visible to them in this chat."),
+  ).toBeVisible();
+  // No consent step remains.
   await expect(
     page.getByRole("button", { name: "Show my profile picture" }),
   ).toHaveCount(0);
-  await expect(
-    page.getByText("Stranger chose to show you their profile picture.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByAltText("Stranger’s shared profile picture"),
-  ).toHaveAttribute("src", `${roomUrl}/pictures/${visualIds.peer}`);
-});
-
-test("a changed picture refreshes the consent choice before retry", async ({
-  page,
-  context,
-}) => {
-  await visualFixture(context);
-  const room = snapshot();
-  let attempts = 0;
-  await page.route("**/api/match", (route) =>
-    route.fulfill({ json: { roomId: room.id } }),
-  );
-  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await page.route(`**${roomUrl}/picture-sharing`, (route) => {
-    if (++attempts === 1) {
-      room.pictureSharing.self.pictureId =
-        "60000000-0000-4000-8000-000000000002";
-      room.pictureSharing.self.previewUrl = `/api/profile/picture/content?pictureId=${room.pictureSharing.self.pictureId}`;
-      return route.fulfill({
-        status: 409,
-        json: { error: "Your picture changed. Please choose again." },
-      });
-    }
-    expect(route.request().postDataJSON().pictureId).toBe(
-      room.pictureSharing.self.pictureId,
-    );
-    room.pictureSharing.self.decision = "approved";
-    return route.fulfill({ json: room });
-  });
-  await openQuickChat(page);
-  await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await expect(
-    page.getByText("Your picture changed. Please choose again.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByAltText("The profile picture you can choose to share"),
-  ).toHaveAttribute("src", room.pictureSharing.self.previewUrl);
-  await expect(
-    page.getByRole("button", { name: "Show my profile picture", exact: true }),
-  ).toBeEnabled();
-  await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await expect(
-    page.getByText("You chose to show your profile picture in this chat.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-});
-
-test("a delayed sharing response cannot reopen a chat after Next", async ({
-  page,
-  context,
-}) => {
-  await visualFixture(context);
-  const room = snapshot();
-  let matches = 0;
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let entered!: () => void;
-  const requested = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  await page.route("**/api/match", (route) =>
-    route.fulfill({
-      json: ++matches === 1 ? { roomId: room.id } : { queued: true },
-    }),
-  );
-  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await page.route(`**${roomUrl}/picture-sharing`, async (route) => {
-    entered();
-    await held;
-    room.pictureSharing.self.decision = "approved";
-    await route.fulfill({ json: room });
-  });
-  await openQuickChat(page);
-  await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await requested;
-  await page.locator(".room-leave-button").click();
-  await expect(
-    page.getByRole("heading", { name: "Finding a conversation…", exact: true }),
-  ).toBeVisible();
-  release();
-  await expect(page.locator(".chat")).toHaveCount(0);
-});
-
-test("an old approval response cannot transfer consent into a new eligible match", async ({
-  page,
-  context,
-}) => {
-  await visualFixture(context);
-  const room = snapshot();
-  const nextRoom = { ...snapshot(), id: visualIds.contact };
-  let matches = 0;
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let entered!: () => void;
-  const requested = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  await page.route("**/api/match", (route) =>
-    route.fulfill({
-      json: { roomId: ++matches === 1 ? room.id : nextRoom.id },
-    }),
-  );
-  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await page.route(`**/api/rooms/${nextRoom.id}`, (route) =>
-    route.fulfill({ json: nextRoom }),
-  );
-  await page.route(`**${roomUrl}/picture-sharing`, async (route) => {
-    entered();
-    await held;
-    room.pictureSharing.self.decision = "approved";
-    await route.fulfill({ json: room });
-  });
-  const newDecisions: string[] = [];
-  await page.route(`**/api/rooms/${nextRoom.id}/picture-sharing`, (route) => {
-    newDecisions.push(route.request().postDataJSON().decision);
-    nextRoom.pictureSharing.self.decision = "approved";
-    return route.fulfill({ json: nextRoom });
-  });
-  await openQuickChat(page);
-  await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await requested;
-  const newRoomRead = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === `/api/rooms/${nextRoom.id}`,
-  );
-  await page.locator(".room-leave-button").click();
-  await newRoomRead;
-  await expect(
-    page.getByRole("button", { name: "Not now", exact: true }),
-  ).toBeVisible();
-  const oldResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === `${roomUrl}/picture-sharing`,
-  );
-  release();
-  await (await oldResponse).finished();
-  await page
-    .getByRole("button", { name: "Show my profile picture", exact: true })
-    .click();
-  await expect(
-    page.getByText("You chose to show your profile picture in this chat.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  expect(newDecisions).toEqual(["approved"]);
+  await expect(page.getByRole("button", { name: "Not now" })).toHaveCount(0);
 });
 
 test("profile picture upload waits for approval and restores the private preview", async ({
@@ -496,7 +290,7 @@ test("profile picture upload waits for approval and restores the private preview
   });
   await expect(
     page.getByText(
-      "Profile picture saved. You choose whether to share it in each quick chat.",
+      "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.",
       { exact: true },
     ),
   ).toBeVisible();

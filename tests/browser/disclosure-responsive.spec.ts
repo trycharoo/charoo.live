@@ -46,7 +46,7 @@ async function pictures(page: Page) {
 
 for (const viewport of sizes) {
   const size = `${viewport.width}x${viewport.height}`;
-  test(`picture consent and chat remain usable at ${size}`, async ({
+  test(`profile card and chat remain usable at ${size}`, async ({
     page,
     context,
   }) => {
@@ -74,12 +74,7 @@ for (const viewport of sizes) {
       ],
       pictureSharing: {
         eligible: true,
-        self: {
-          hasPicture: true,
-          decision: "pending",
-          pictureId,
-          previewUrl: `/api/profile/picture/content?pictureId=${pictureId}`,
-        },
+        self: { hasPicture: true },
         participants: [
           {
             id: visualIds.peer,
@@ -92,38 +87,19 @@ for (const viewport of sizes) {
       route.fulfill({ json: { roomId: room.id } }),
     );
     await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-    await page.route(`**${roomUrl}/picture-sharing`, (route) => {
-      const input = route.request().postDataJSON();
-      if (input.decision === "approved")
-        expect(input.pictureId).toBe(pictureId);
-      room.pictureSharing.self.decision = input.decision;
-      return route.fulfill({ json: room });
-    });
     await page.goto("/");
     await navigate(page, "Quick chat");
     await page.getByRole("button", { name: "Find a conversation" }).click();
     const card = page.getByLabel("Quick chat sharing", { exact: true });
-    await expect(card).toContainText("Picture sharing is now available.");
+    await expect(card).toContainText("Your profile picture is visible to them");
     await noOverflow(page);
     expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
       true,
     );
-    const approve = page.getByRole("button", {
-      name: "Show my profile picture",
-      exact: true,
-    });
-    const decline = page.getByRole("button", { name: "Not now", exact: true });
-    for (const control of [approve, decline]) {
-      const bounds = await control.boundingBox();
-      expect(bounds!.height).toBeGreaterThanOrEqual(44);
-      expect(bounds!.width).toBeGreaterThanOrEqual(44);
-      expect(bounds!.x).toBeGreaterThanOrEqual(0);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
-    }
     await expect(
-      page.getByAltText("The profile picture you can choose to share"),
-    ).toHaveCSS("object-fit", "contain");
-    const shared = page.getByAltText("Stranger’s shared profile picture");
+      page.getByRole("button", { name: "Show my profile picture" }),
+    ).toHaveCount(0);
+    const shared = page.getByAltText("Stranger’s profile picture");
     await expect(shared).toHaveJSProperty("naturalWidth", 640);
     const dimensions = await shared.boundingBox();
     expect(dimensions!.width / dimensions!.height).toBeCloseTo(4, 0);
@@ -136,24 +112,11 @@ for (const viewport of sizes) {
     expect(
       await page.locator(".messages").evaluate((e) => e.clientHeight),
     ).toBeGreaterThan(32);
-    await approve.scrollIntoViewIfNeeded();
-    await expect(approve).toBeInViewport();
-    if ([390, 1440].includes(viewport.width))
-      await page.screenshot({
-        path: `.context/fr12-responsive-${size}.png`,
-        animations: "disabled",
-      });
-    await decline.click();
-    await expect(card).toContainText(
-      "You can show your profile picture whenever you want.",
-    );
-    await approve.click();
-    await expect(card).toContainText(
-      "You chose to show your profile picture in this chat.",
-    );
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeInViewport();
     await page
       .getByRole("textbox", { name: "Message", exact: true })
-      .fill("A message after sharing");
+      .fill("A message after the picture appears");
     await expect(
       page.getByRole("button", { name: "Send message", exact: true }),
     ).toBeInViewport();

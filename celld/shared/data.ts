@@ -68,6 +68,7 @@ export function localAdminAccount(): Account {
       bio: "",
       interests: [],
       aslVisibility: "private",
+      quickChatAvatar: "photo",
     },
     role: "ADMIN",
     banned: false,
@@ -211,6 +212,7 @@ export const emptyProfile = (name: string): Profile => ({
   bio: "",
   interests: [],
   aslVisibility: "private",
+  quickChatAvatar: "photo",
 });
 export function auditStatement(
   env: Env,

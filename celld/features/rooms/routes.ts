@@ -1,10 +1,5 @@
 import type { Hono } from "hono";
-import {
-  z,
-  roomSchema,
-  messageSchema,
-  pictureSharingDecisionSchema,
-} from "@charoo/contracts";
+import { z, roomSchema, messageSchema } from "@charoo/contracts";
 import {
   all,
   first,
@@ -177,11 +172,6 @@ export function roomRoutes(app: Hono<HttpEnv>) {
       .then(unwrap);
   app.get("/api/rooms/:roomId", async (c) =>
     c.json(withPublicShareUrl(c, await command(c, "snapshot"))),
-  );
-  app.post(
-    "/api/rooms/:roomId/picture-sharing",
-    body(pictureSharingDecisionSchema),
-    async (c) => c.json(await command(c, "picture.share")),
   );
   app.get("/api/rooms/:roomId/messages", async (c) =>
     c.json(

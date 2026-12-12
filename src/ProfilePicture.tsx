@@ -79,7 +79,7 @@ export function ProfilePicture({
       await load();
       if (mounted.current)
         setNotice(
-          "Profile picture saved. You choose whether to share it in each quick chat.",
+          "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.",
         );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);

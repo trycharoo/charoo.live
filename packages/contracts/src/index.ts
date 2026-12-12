@@ -21,6 +21,19 @@ export const categories = [
   "Other",
 ] as const;
 export const visibility = z.enum(["public", "contacts_only", "private"]);
+// Premade avatars a person can show in quick chat instead of their own photo.
+// The artwork lives in the client; the server only stores an allowlisted id.
+export const presetAvatarIds = [
+  "sneaker-shark",
+  "cappuccino-ballerina",
+  "bomber-croc",
+  "drum-log",
+  "banana-cat",
+  "toast-frog",
+  "noodle-owl",
+  "cactus-bear",
+] as const;
+export const quickChatAvatar = z.enum(["photo", ...presetAvatarIds]);
 export const profileSchema = z.object({
   displayName: z.string().trim().min(2).max(40),
   age: z.number().int().min(18).max(120).nullable(),
@@ -29,6 +42,7 @@ export const profileSchema = z.object({
   bio: z.string().trim().max(300),
   interests: z.array(z.string().trim().min(1).max(30)).max(10),
   aslVisibility: visibility,
+  quickChatAvatar: quickChatAvatar.default("photo"),
 });
 const communityConsentSchema = z.union([
   z.object({ communityConsent: z.literal(true) }),
@@ -207,8 +221,3 @@ export const settingsSchema = z.object({
 });
 export type Settings = typeof defaultSettings;
 export { z };
-
-export const pictureSharingDecisionSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("approved"), pictureId: z.string().uuid() }),
-  z.object({ decision: z.literal("declined") }),
-]);
