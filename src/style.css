@@ -1172,11 +1172,16 @@ dialog label {
   gap: 8px;
   margin-top: 8px;
 }
-.avatar-choice-option {
-  display: grid;
-  justify-items: center;
+/* Out-ranks `.profile-form label` so tiles stay centred with no stacked margins. */
+.avatar-choice .avatar-choice-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
+  margin: 0;
   padding: 6px;
+  color: var(--muted);
   border: 2px solid var(--line);
   border-radius: 12px;
   cursor: pointer;
