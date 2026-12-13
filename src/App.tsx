@@ -3,12 +3,8 @@ import { RoomSidebar } from "./RoomSidebar";
 import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
-import {
-  PresetAvatar,
-  isPresetAvatar,
-  presetAvatarIds,
-  presetAvatarLabel,
-} from "./PresetAvatar";
+import { isPresetAvatar } from "./PresetAvatar";
+import { QuickChatAvatarPicker } from "./QuickChatAvatarPicker";
 import {
   QuickChatDisclosure,
   QuickChatKeepChatting,
@@ -282,6 +278,9 @@ export function App() {
     [connected, setConnected] = useState(false),
     [mobileNav, setMobileNav] = useState(false),
     [createAfterGuest, setCreateAfterGuest] = useState(false),
+    [avatarDraft, setAvatarDraft] = useState("photo"),
+    [photoVersion, setPhotoVersion] = useState(0),
+    [avatarSaving, setAvatarSaving] = useState<string | null>(null),
     [unseenMessage, setUnseenMessage] = useState(false),
     [pending, setPending] = useState<any[]>([]),
     [reply, setReply] = useState<Message | null>(null),
@@ -1589,18 +1588,58 @@ export function App() {
         notify("Looking for someone new…");
       }
     });
+  // Saves the quick-chat picture right away, keeping the rest of the profile.
+  async function saveQuickChatAvatar(id: string) {
+    const current = userRef.current || user;
+    if (!current) return false;
+    // Profiles saved before avatars existed have no value: that means photo.
+    const previous = isPresetAvatar(current.profile.quickChatAvatar)
+      ? current.profile.quickChatAvatar
+      : "photo";
+    if (previous === id) return true;
+    let saved = false;
+    setAvatarSaving(id);
+    await act(async () => {
+      const r = await api("/me/profile", "PATCH", {
+        ...current.profile,
+        quickChatAvatar: id,
+      });
+      setUser(r);
+      userRef.current = r;
+      saved = true;
+    });
+    setAvatarSaving(null);
+    return saved;
+  }
+  const defaultAvatar = () =>
+    isPresetAvatar(userRef.current?.profile.quickChatAvatar)
+      ? userRef.current!.profile.quickChatAvatar!
+      : "photo";
   const toggleQuickChat = () => {
     if (!user) {
       setModal("guest");
       return;
     }
-    act(async () => {
-      if (queue) {
+    if (queue) {
+      act(async () => {
         queueStartedAt.current = null;
         setQueue(false);
         await api("/match", "DELETE");
-        return;
-      }
+      });
+      return;
+    }
+    // Ask how they want to appear before each new quick chat.
+    setAvatarDraft(
+      isPresetAvatar(user.profile.quickChatAvatar)
+        ? user.profile.quickChatAvatar
+        : "photo",
+    );
+    setModal("quickAvatar");
+  };
+  const startQuickChat = async () => {
+    if (!(await saveQuickChatAvatar(avatarDraft))) return;
+    setModal(null);
+    act(async () => {
       await heartbeat();
       queueStartedAt.current = Date.now();
       const result = await api("/match", "POST", {});
@@ -2662,7 +2701,11 @@ export function App() {
             </h1>
             {user ? (
               <>
-                <ProfilePicture key={user.id} displayName={user.displayName}>
+                <ProfilePicture
+                  key={user.id}
+                  displayName={user.displayName}
+                  onUploaded={() => setPhotoVersion((v) => v + 1)}
+                >
                   <div className="profile-status-copy">
                     <h2>{user.displayName}</h2>
                     <p>
@@ -2764,41 +2807,17 @@ export function App() {
                     This applies to group rooms. In quick chat your name, age,
                     sex and location are always shown after five messages each.
                   </p>
-                  <fieldset className="avatar-choice">
-                    <legend>Quick chat picture</legend>
-                    <p className="form-note">
-                      After ten messages each, the other person sees this.
-                    </p>
-                    <div className="avatar-choice-grid">
-                      {["photo", ...presetAvatarIds].map((id) => (
-                        <label className="avatar-choice-option" key={id}>
-                          <input
-                            type="radio"
-                            name="quickChatAvatar"
-                            value={id}
-                            aria-label={
-                              isPresetAvatar(id)
-                                ? presetAvatarLabel(id)
-                                : "My photo"
-                            }
-                            defaultChecked={
-                              (isPresetAvatar(user.profile.quickChatAvatar)
-                                ? user.profile.quickChatAvatar
-                                : "photo") === id
-                            }
-                          />
-                          {isPresetAvatar(id) ? (
-                            <PresetAvatar id={id} />
-                          ) : (
-                            <span className="avatar">
-                              {user.displayName[0]}
-                            </span>
-                          )}
-                          {!isPresetAvatar(id) && <span>My photo</span>}
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
+                  <QuickChatAvatarPicker
+                    displayName={user.displayName}
+                    value={avatarSaving ?? user.profile.quickChatAvatar}
+                    photoVersion={photoVersion}
+                    disabled={busy}
+                    onChange={(id) =>
+                      saveQuickChatAvatar(id).then(
+                        (saved) => saved && notify("Quick chat picture saved."),
+                      )
+                    }
+                  />
                   <p className="form-note">
                     Your email is never shown to other members. Share only an
                     approximate region.
@@ -3768,23 +3787,25 @@ export function App() {
                   : "A room starts with you"
                 : modal === "newChat"
                   ? "Start a conversation"
-                  : modal === "email"
-                    ? "Sign in to Charoo"
-                    : modal === "joinProfile"
-                      ? "Join this room"
-                      : modal === "share"
-                        ? "Your room is ready"
-                        : modal === "invite"
-                          ? "Invite people to your room"
-                          : modal === "report"
-                            ? "Help keep Charoo safe"
-                            : modal === "editRoom"
-                              ? "Your room, your topic"
-                              : modal === "public"
-                                ? "Start a public conversation"
-                                : modal === "kick"
-                                  ? `Remove ${kickTarget?.name || "member"}`
-                                  : "Create your room"
+                  : modal === "quickAvatar"
+                    ? "How do you want to appear?"
+                    : modal === "email"
+                      ? "Sign in to Charoo"
+                      : modal === "joinProfile" || modal === "joinAs"
+                        ? "Join this room"
+                        : modal === "share"
+                          ? "Your room is ready"
+                          : modal === "invite"
+                            ? "Invite people to your room"
+                            : modal === "report"
+                              ? "Help keep Charoo safe"
+                              : modal === "editRoom"
+                                ? "Your room, your topic"
+                                : modal === "public"
+                                  ? "Start a public conversation"
+                                  : modal === "kick"
+                                    ? `Remove ${kickTarget?.name || "member"}`
+                                    : "Create your room"
           }
           onClose={() => {
             setModal(null);
@@ -3856,7 +3877,32 @@ export function App() {
               </div>
             </div>
           )}
-          {modal === "newChat" ? null : modal === "joinUrl" ? (
+          {modal === "newChat" ? null : modal === "quickAvatar" && user ? (
+            <form
+              className="quick-avatar-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void startQuickChat();
+              }}
+            >
+              <p>
+                After ten messages each, the other person sees your picture. Use
+                your profile photo or pick a premade avatar.
+              </p>
+              <QuickChatAvatarPicker
+                displayName={user.displayName}
+                value={avatarDraft}
+                photoVersion={photoVersion}
+                disabled={busy}
+                legend="Your quick chat picture"
+                note=""
+                onChange={setAvatarDraft}
+              />
+              <button className="button" disabled={busy}>
+                Start quick chat <ArrowRight size={16} />
+              </button>
+            </form>
+          ) : modal === "joinUrl" ? (
             <JoinRoomForm onJoin={joinRoomFromUrl} />
           ) : modal === "guest" ? (
             <form onSubmit={startGuest}>

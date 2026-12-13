@@ -45,6 +45,7 @@ async function openQuickChat(page: Page) {
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
 }
 

@@ -88,6 +88,7 @@ test("the profile card shows the stranger's premade avatar instead of a photo, a
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   const card = page.getByLabel("Their profile", { exact: true });
   await expect(
     card.getByRole("img", { name: "Alex Rivera’s avatar" }),
@@ -99,4 +100,49 @@ test("the profile card shows the stranger's premade avatar instead of a photo, a
   await expect(
     page.getByText("Your avatar is visible to them in this chat."),
   ).toBeVisible();
+});
+
+test("starting a quick chat first asks for photo or premade avatar and saves the choice", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const calls: string[] = [];
+  let saved: any;
+  await page.route("**/api/me/profile", (route) => {
+    calls.push("profile");
+    saved = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        id: visualIds.user,
+        displayName: "Cora Lane",
+        verified: true,
+        role: "ADMIN",
+        status: "Online",
+        profile: saved,
+      },
+    });
+  });
+  await page.route("**/api/match", (route) => {
+    calls.push("match");
+    return route.fulfill({ json: { queued: true } });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name: "Quick chat", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Find a conversation" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "How do you want to appear?",
+  });
+  await expect(dialog).toBeVisible();
+  expect(calls).toEqual([]);
+  const group = dialog.getByRole("group", { name: "Your quick chat picture" });
+  await expect(group.getByRole("radio", { name: "My photo" })).toBeChecked();
+  await group.getByRole("radio", { name: "Banana Cat" }).check({ force: true });
+  await dialog.getByRole("button", { name: "Start quick chat" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => calls).toEqual(["profile", "match"]);
+  expect(saved.quickChatAvatar).toBe("banana-cat");
 });

@@ -43,6 +43,7 @@ test("Next leaves the current random chat and queues a new match", async ({
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Block Milo Hart", exact: true }),
@@ -76,6 +77,7 @@ test("quick-chat cancels its queue after two minutes", async ({
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(
     page.getByRole("heading", { name: "Finding a conversation…", exact: true }),
   ).toBeVisible();
@@ -135,6 +137,7 @@ test("a found match shows a connecting state until the room loads", async ({
   });
   await openQuickChat(page);
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(
     page.getByRole("heading", { name: "Found someone! Connecting…" }),
   ).toBeVisible();
@@ -165,6 +168,7 @@ test("a transient room-load failure retries while connecting", async ({
   });
   await openQuickChat(page);
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
   expect(attempts).toBeGreaterThanOrEqual(2);
 });
@@ -185,6 +189,7 @@ test("a match that cannot load surfaces the error and clears connecting", async 
   );
   await openQuickChat(page);
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(
     page
       .locator(".toast.error")
@@ -212,6 +217,7 @@ test("an away partner is announced without ending the quick chat", async ({
   );
   await openQuickChat(page);
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   const notice = page.getByRole("status").filter({
     hasText: "Stranger is away.",
   });
@@ -248,6 +254,7 @@ test("closing the page marks the user away in the current quick chat", async ({
   );
   await openQuickChat(page);
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
   // Playwright cannot reliably route requests from an unloading document, so
   // fire the page lifecycle event the browser sends on close/navigation.

@@ -60,6 +60,10 @@ PASS: `pnpm check` (types + **110 tests**), four focused browser files (**32 tes
 
 The chat now follows the newest message by the last message id and pending sends instead of `messages.length` (the history endpoint returns a fixed-size page, so the length stopped changing in long chats). It stays put when the person has scrolled up to read, except for their own sends. While scrolled up, an incoming message shows a floating “New message” button that jumps to the bottom; it clears when the person scrolls down. No backend, schema or contract change. Browser coverage: [full-page scroll and new-message button cases](../../tests/browser/disclosure.spec.ts). Not deployed.
 
+### Quick-chat picture prompt (FR-12; 2026-12-13)
+
+[QuickChatAvatarPicker](../../src/QuickChatAvatarPicker.tsx) is shared by the profile page (saves on pick through the existing profile PATCH, showing the actual photo for “My photo”) and a new pre-search prompt in [App](../../src/App.tsx) shown before each new quick chat. Profiles without a stored `quickChatAvatar` are treated as `photo`, so starting without a change sends no profile write. No backend, schema or contract change. Browser coverage: [the prompt case](../../tests/browser/quick-chat-avatar.spec.ts); existing quick-chat specs click through the prompt. Not deployed.
+
 ### Integrated avatar and bio (FR-11, FR-12; 2026-11-17)
 
 The separate photo panel is removed. [ProfilePicture](../../src/ProfilePicture.tsx) now places the saved image or initial in a native avatar button in the identity card. Mouse/keyboard activation opens the native file chooser; repeated uploads keep the existing authenticated flow, private storage, pending/error/retry states and authoritative completion check. [App](../../src/App.tsx) exposes the existing `profile.bio` as a clearly labeled 300-character Bio field, saves it through the existing authenticated profile PATCH, and displays only the saved bio in the owner's card. [Styles](../../src/style.css) keep portrait photos cropped inside the avatar and long bio/error text within the card. No backend endpoint, schema, dependency or visibility rule was added.
