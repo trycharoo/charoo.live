@@ -3747,6 +3747,45 @@ select {
 .match-orb.connecting .match-orb-label {
   color: var(--on-accent);
 }
+/* Idle state only: a raised, glossy button so it reads as pressable. */
+.match-orb:not(.searching):not(.connecting) {
+  border: 2px solid var(--text);
+  background: radial-gradient(
+    circle at 34% 24%,
+    color-mix(in srgb, white 65%, var(--accent)) 0,
+    var(--accent) 45%,
+    var(--accent-hover) 100%
+  );
+  color: var(--on-accent);
+  cursor: pointer;
+  box-shadow:
+    inset 0 5px 8px rgb(255 255 255 / 0.6),
+    inset 0 -9px 14px rgb(0 0 0 / 0.16),
+    0 8px 0 var(--text),
+    0 0 0 14px color-mix(in srgb, var(--accent) 13%, transparent);
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s;
+}
+.match-orb:not(.searching):not(.connecting) .match-orb-label {
+  color: var(--on-accent);
+  font-size: 10px;
+}
+.match-orb:not(.searching):not(.connecting):not(:disabled):hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 5px 8px rgb(255 255 255 / 0.6),
+    inset 0 -9px 14px rgb(0 0 0 / 0.16),
+    0 10px 0 var(--text),
+    0 0 0 18px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.match-orb:not(.searching):not(.connecting):not(:disabled):active {
+  transform: translateY(6px);
+  box-shadow:
+    inset 0 3px 8px rgb(0 0 0 / 0.2),
+    0 2px 0 var(--text),
+    0 0 0 14px color-mix(in srgb, var(--accent) 13%, transparent);
+}
 .match-orb.connecting:disabled {
   opacity: 1;
   cursor: progress;
