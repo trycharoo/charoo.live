@@ -5540,7 +5540,64 @@ canvas {
     font-size: 11px;
   }
 }
+.distance-slider {
+  display: grid;
+  gap: 6px;
+}
+.distance-slider label > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.distance-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: grab;
+}
 .contact-profile {
   display: block;
   font-size: 12px;
+}
+.distance-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.distance-controls .button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.distance-map {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+.distance-map-view {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  overflow: hidden;
+  border: 2px solid var(--text);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+.distance-map-view img {
+  position: absolute;
+  max-width: none;
+}
+.distance-map-view svg {
+  position: absolute;
+  inset: 0;
+}
+.distance-map-view .radius {
+  fill: rgb(255 214 0 / 0.25);
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.distance-map-view .center {
+  fill: var(--text);
+}
+.distance-map figcaption {
+  font-size: 11px;
 }

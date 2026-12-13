@@ -52,6 +52,10 @@ export const roomPersonaSchema = z.object({
   region: z.string().trim().max(80),
 });
 export type RoomPersona = z.infer<typeof roomPersonaSchema>;
+// Quick-chat distance limit in km; null means anywhere.
+export const matchSchema = z.object({
+  maxKm: z.number().int().min(5).max(20000).nullable().default(null),
+});
 const communityConsentSchema = z.union([
   z.object({ communityConsent: z.literal(true) }),
   // Keep existing clients working while the app switches to community consent.

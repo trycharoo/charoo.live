@@ -3,6 +3,7 @@ import {
   z,
   roomSchema,
   messageSchema,
+  matchSchema,
   roomPersonaSchema,
 } from "@charoo/contracts";
 import {
@@ -61,10 +62,33 @@ function withPublicShareUrl<T>(c: HttpContext, value: T): T {
   return rewriteShareUrl(value, configuredPrefix, publicPrefix) as T;
 }
 
+// Cloudflare's approximate (city-level) request location; absent when `cf` is missing (unit tests).
+function approxLocation(c: HttpContext) {
+  const cf = c.req.raw.cf as
+    | { latitude?: string; longitude?: string }
+    | undefined;
+  const lat = Number(cf?.latitude),
+    lon = Number(cf?.longitude);
+  return cf?.latitude && Number.isFinite(lat) && Number.isFinite(lon)
+    ? { lat, lon }
+    : null;
+}
 export function roomRoutes(app: Hono<HttpEnv>) {
-  app.post("/api/match", async (c) =>
-    c.json(unwrap(await c.env.MATCHER.getByName("charoo").match(actor(c)))),
+  app.post("/api/match", body(matchSchema), async (c) =>
+    c.json(
+      unwrap(
+        await c.env.MATCHER.getByName("charoo").match(actor(c), {
+          maxKm: c.get("input").maxKm,
+          at: approxLocation(c),
+        }),
+      ),
+    ),
   );
+  // The person's own approximate location, for the distance map.
+  app.get("/api/match/location", (c) => {
+    actor(c);
+    return c.json({ at: approxLocation(c) });
+  });
   app.delete("/api/match", async (c) => {
     unwrap(await c.env.MATCHER.getByName("charoo").cancel(actor(c)));
     return c.body(null, 204);

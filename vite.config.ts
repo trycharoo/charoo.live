@@ -41,7 +41,8 @@ export default defineConfig(({ command }) => {
     `default-src 'self'`,
     `script-src 'self'`,
     `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' data:`,
+    // OpenStreetMap tiles for the match-distance map.
+    `img-src 'self' data: https://tile.openstreetmap.org`,
     `font-src 'self'`,
     `connect-src 'self' ${providerOrigins.join(" ")}`,
     `media-src 'self' blob: ${providerOrigins.join(" ")}`,

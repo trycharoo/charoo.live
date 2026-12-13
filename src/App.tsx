@@ -4,6 +4,7 @@ import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
 import { isPresetAvatar, PersonAvatar } from "./PresetAvatar";
+import { DistanceMap } from "./DistanceMap";
 import { QuickChatAvatarPicker } from "./QuickChatAvatarPicker";
 import {
   QuickChatDisclosure,
@@ -44,6 +45,7 @@ import {
   Flag,
   Clock,
   Bell,
+  MapPin,
   ChevronDown,
   ChevronLeft,
   Check,
@@ -294,6 +296,87 @@ const personaFromForm = (form: HTMLFormElement, avatar: string) => ({
   age: field(form, "personaAge") ? Number(field(form, "personaAge")) : null,
   region: field(form, "personaRegion").trim(),
 });
+// Quick-chat distance limit, kept on this device. null means anywhere.
+const distanceSteps = [5, 10, 25, 50, 100, 250, 500, 1000, null] as const;
+const savedMaxKm = (): number | null => {
+  const v = Number(localStorage.getItem("charoo.maxKm"));
+  return distanceSteps.includes(v as never) ? v : null;
+};
+function DistanceSlider() {
+  const [km, setKm] = useState(savedMaxKm),
+    // Where "No limit" returns to when switched off.
+    [lastKm, setLastKm] = useState(() => savedMaxKm() ?? 50),
+    [map, setMap] = useState<
+      "closed" | "loading" | "none" | { lat: number; lon: number }
+    >("closed");
+  const choose = (next: number | null) => {
+    setKm(next);
+    if (next) {
+      setLastKm(next);
+      localStorage.setItem("charoo.maxKm", String(next));
+    } else localStorage.removeItem("charoo.maxKm");
+  };
+  const label = km ? `Up to ${km} km` : "No limit";
+  return (
+    <div className="distance-slider">
+      <label htmlFor="match-distance">
+        <span>
+          Match distance <strong>{label}</strong>
+        </span>
+      </label>
+      <input
+        id="match-distance"
+        type="range"
+        min={0}
+        max={distanceSteps.length - 1}
+        step={1}
+        value={distanceSteps.indexOf(km as never)}
+        aria-valuetext={label}
+        onChange={(e) => choose(distanceSteps[Number(e.target.value)] ?? null)}
+      />
+      <div className="distance-controls">
+        <button
+          type="button"
+          className="button small secondary"
+          aria-pressed={km === null}
+          onClick={() => choose(km === null ? lastKm : null)}
+        >
+          No limit
+        </button>
+        <button
+          type="button"
+          className="button small secondary"
+          aria-expanded={map !== "closed"}
+          onClick={async () => {
+            if (map !== "closed") return setMap("closed");
+            setMap("loading");
+            try {
+              const r = await api<{ at: { lat: number; lon: number } | null }>(
+                "/match/location",
+              );
+              setMap(r.at ?? "none");
+            } catch {
+              setMap("none");
+            }
+          }}
+        >
+          <MapPin size={14} /> {map === "closed" ? "Show on map" : "Hide map"}
+        </button>
+      </div>
+      {map === "loading" && <p className="form-note">Finding your area…</p>}
+      {map === "none" && (
+        <p className="form-note">
+          Your approximate location isn't available right now, so no map can be
+          shown. Matching ignores the limit until it is.
+        </p>
+      )}
+      {typeof map === "object" && <DistanceMap at={map} km={km} />}
+      <small className="form-note">
+        Based on your approximate network location. Both people's limits apply.
+      </small>
+    </div>
+  );
+}
 export function App() {
   const {
     preferences: themePreferences,
@@ -945,7 +1028,7 @@ export function App() {
           await timeoutSearch();
           return;
         }
-        const result = await api("/match", "POST", {});
+        const result = await api("/match", "POST", { maxKm: savedMaxKm() });
         if (queueStartedAt.current !== startedAt) return;
         if (result.roomId) await connectMatch(result.roomId);
         else if (result.timedOut) await timeoutSearch();
@@ -1649,7 +1732,7 @@ export function App() {
       await loadSocial();
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const r = await api("/match", "POST", {});
+      const r = await api("/match", "POST", { maxKm: savedMaxKm() });
       if (r.roomId) await connectMatch(r.roomId);
       else if (r.timedOut) {
         queueStartedAt.current = null;
@@ -1735,7 +1818,7 @@ export function App() {
     act(async () => {
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const result = await api("/match", "POST", {});
+      const result = await api("/match", "POST", { maxKm: savedMaxKm() });
       if (result.roomId) await connectMatch(result.roomId);
       else if (result.timedOut) {
         queueStartedAt.current = null;
@@ -3990,6 +4073,7 @@ export function App() {
                 note=""
                 onChange={setAvatarDraft}
               />
+              <DistanceSlider />
               <button className="button" disabled={busy}>
                 Start quick chat <ArrowRight size={16} />
               </button>
