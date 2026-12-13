@@ -16,6 +16,7 @@ import {
 import { useTheme } from "./useTheme";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   lazy,
@@ -281,6 +282,7 @@ export function App() {
     [connected, setConnected] = useState(false),
     [mobileNav, setMobileNav] = useState(false),
     [createAfterGuest, setCreateAfterGuest] = useState(false),
+    [unseenMessage, setUnseenMessage] = useState(false),
     [pending, setPending] = useState<any[]>([]),
     [reply, setReply] = useState<Message | null>(null),
     [typing, setTyping] = useState(false),
@@ -332,6 +334,9 @@ export function App() {
       new Map<string, { resolve: () => void; reject: () => void }>(),
     ),
     chatEnd = useRef<HTMLDivElement>(null),
+    messagesBox = useRef<HTMLDivElement>(null),
+    chatPinned = useRef(true),
+    lastChatTail = useRef({ roomId: "", tail: "" }),
     shareLinkInput = useRef<HTMLInputElement>(null),
     typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     typingSentAt = useRef(0),
@@ -1100,13 +1105,52 @@ export function App() {
       ws.current?.close();
     };
   }, [user?.id, getCsrf()]);
-  useEffect(() => {
-    chatEnd.current?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
-  }, [messages.length]);
+  // Jump to the newest message. Keyed on the last message (not the count):
+  // the history endpoint returns a fixed-size page, so the count stops
+  // changing once a chat is long, and older pages are prepended.
+  const activePending = active
+    ? pending.filter((p) => p.roomId === active.id)
+    : [];
+  const chatTail = [
+    messages[messages.length - 1]?.id || "",
+    activePending.length,
+    activePending[activePending.length - 1]?.clientMessageId || "",
+    typing ? "typing" : "",
+  ].join("|");
+  useLayoutEffect(() => {
+    const roomId = active?.id || "";
+    const box = messagesBox.current;
+    if (!roomId || !box) return;
+    const previous = lastChatTail.current;
+    lastChatTail.current = { roomId, tail: chatTail };
+    const switched = previous.roomId !== roomId;
+    if (!switched && previous.tail === chatTail) return;
+    const last = messages[messages.length - 1],
+      // Only a newly arrived own message counts; a typing-indicator change
+      // must not drag a reader who scrolled up back down.
+      newLast = !previous.tail.startsWith(`${last?.id}|`),
+      ownNew =
+        activePending.length > 0 || (newLast && last?.senderId === user?.id);
+    // Follow new messages unless the person scrolled up to read history;
+    // their own sends always bring them back down. Jump instantly so rapid
+    // messages cannot interrupt a smooth scroll halfway.
+    if (!switched && !ownNew && !chatPinned.current) {
+      // Scrolled up: flag a new incoming message instead of jumping.
+      if (!previous.tail.startsWith(`${messages[messages.length - 1]?.id}|`))
+        setUnseenMessage(true);
+      return;
+    }
+    chatPinned.current = true;
+    setUnseenMessage(false);
+    box.scrollTop = box.scrollHeight;
+  }, [active?.id, chatTail]);
+  const jumpToNewest = () => {
+    const box = messagesBox.current;
+    if (!box) return;
+    chatPinned.current = true;
+    setUnseenMessage(false);
+    box.scrollTop = box.scrollHeight;
+  };
   async function startGuest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -2889,7 +2933,17 @@ export function App() {
                       </div>
                     </div>
                   )}
-                <div className="messages" aria-live="polite">
+                <div
+                  className="messages"
+                  aria-live="polite"
+                  ref={messagesBox}
+                  onScroll={(e) => {
+                    const box = e.currentTarget;
+                    chatPinned.current =
+                      box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+                    if (chatPinned.current) setUnseenMessage(false);
+                  }}
+                >
                   {messageNext && (
                     <button
                       className="text-button"
@@ -3050,6 +3104,15 @@ export function App() {
                   )}
                   {typing && <p className="typing">Someone is typing…</p>}
                   <div ref={chatEnd} />
+                  {unseenMessage && (
+                    <button
+                      type="button"
+                      className="new-message-pill"
+                      onClick={jumpToNewest}
+                    >
+                      New message <ChevronDown size={16} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 <form className="composer" onSubmit={sendMessage}>
                   {isMuted && (
