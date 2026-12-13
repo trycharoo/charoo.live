@@ -127,12 +127,23 @@ export function socialRoutes(app: Hono<HttpEnv>) {
   );
   app.get("/api/contacts", async (c) => {
     const id = actor(c).userId;
+    // Contacts see each other's full ASL, bio and profile photo.
+    const rows = await all(
+      c.env,
+      `SELECT c.room_id,u.id,u.display_name,u.profile,(SELECT p.id FROM profile_pictures p WHERE p.owner_id=u.id AND p.state='APPROVED' ORDER BY p.created_at DESC,p.id DESC LIMIT 1) AS picture_id FROM contacts c JOIN users u ON u.id=CASE WHEN c.user_a=? THEN c.user_b ELSE c.user_a END WHERE (c.user_a=? OR c.user_b=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id))`,
+      [id, id, id, id, id],
+    );
     return c.json(
-      await all(
-        c.env,
-        `SELECT c.room_id,u.id,u.display_name FROM contacts c JOIN users u ON u.id=CASE WHEN c.user_a=? THEN c.user_b ELSE c.user_a END WHERE (c.user_a=? OR c.user_b=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id))`,
-        [id, id, id, id, id],
-      ),
+      rows.map(({ profile, ...row }: any) => {
+        const p = JSON.parse(profile);
+        return {
+          ...row,
+          age: p.age ?? null,
+          gender: p.gender || "",
+          region: p.region || "",
+          bio: p.bio || "",
+        };
+      }),
     );
   });
   app.delete("/api/contacts/:id", async (c) => {

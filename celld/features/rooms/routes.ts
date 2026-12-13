@@ -1,5 +1,10 @@
 import type { Hono } from "hono";
-import { z, roomSchema, messageSchema } from "@charoo/contracts";
+import {
+  z,
+  roomSchema,
+  messageSchema,
+  roomPersonaSchema,
+} from "@charoo/contracts";
 import {
   all,
   first,
@@ -141,7 +146,12 @@ export function roomRoutes(app: Hono<HttpEnv>) {
   });
   app.post(
     "/api/shared/join",
-    body(z.object({ token: z.string().min(30).max(100) })),
+    body(
+      z.object({
+        token: z.string().min(30).max(100),
+        persona: roomPersonaSchema.optional(),
+      }),
+    ),
     async (c) => {
       const tokenHash = await hash(c.get("input").token),
         r = await first(
@@ -156,6 +166,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
           unwrap(
             await roomStub(c.env, r.room_id).command(actor(c), "join", {
               tokenHash,
+              persona: c.get("input").persona,
             }),
           ),
         ),
@@ -187,12 +198,16 @@ export function roomRoutes(app: Hono<HttpEnv>) {
   app.get("/api/rooms/:roomId/socket", (c) =>
     roomStub(c.env, uuid(c.req.param("roomId"))).fetch(socketRequest(c)),
   );
-  app.post("/api/rooms/:roomId/join", async (c) => {
-    const result = withPublicShareUrl(c, await command(c, "join"));
-    if (result && typeof result === "object" && "pending" in result)
-      return c.json(result, 202);
-    return c.json(result ?? {});
-  });
+  app.post(
+    "/api/rooms/:roomId/join",
+    body(z.object({ persona: roomPersonaSchema.optional() })),
+    async (c) => {
+      const result = withPublicShareUrl(c, await command(c, "join"));
+      if (result && typeof result === "object" && "pending" in result)
+        return c.json(result, 202);
+      return c.json(result ?? {});
+    },
+  );
   app.get("/api/rooms/:roomId/join-status", async (c) =>
     c.json(await command(c, "join_status")),
   );

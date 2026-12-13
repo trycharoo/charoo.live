@@ -34,17 +34,24 @@ test("the profile form lets a person pick a premade avatar or their own photo fo
   await group
     .getByRole("radio", { name: "Sneaker Shark" })
     .check({ force: true });
+  // Picking saves straight away; no need to press Save profile.
+  await expect.poll(() => saved?.quickChatAvatar).toBe("sneaker-shark");
   await expect(
     group.getByRole("radio", { name: "Sneaker Shark" }),
   ).toBeChecked();
-  await page.getByRole("button", { name: "Save profile" }).click();
-  await expect.poll(() => saved?.quickChatAvatar).toBe("sneaker-shark");
-  // Visibility copy says it applies to group rooms; quick chat is always shown.
+  await expect(page.getByText("Quick chat picture saved.")).toBeVisible();
+  // The visibility select is gone; the note explains where ASL shows.
   await expect(
     page.getByText(
-      "In quick chat your name, age, sex and location are always shown after five messages each.",
+      "In group rooms you choose what to show each time you join.",
+      {
+        exact: false,
+      },
     ),
   ).toBeVisible();
+  await expect(page.getByLabel("Age, sex and region visibility")).toHaveCount(
+    0,
+  );
 });
 
 test("the profile card shows the stranger's premade avatar instead of a photo, and says which of yours is visible", async ({

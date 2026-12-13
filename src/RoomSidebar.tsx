@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { Room, User } from "@charoo/contracts";
+import { PersonAvatar } from "./PresetAvatar";
 
 interface Member {
   id: string;
@@ -24,6 +25,7 @@ interface Member {
   online?: boolean;
   mutedUntil?: string | null;
   asl: { age: number | null; gender: string; region: string } | null;
+  picture?: { url?: string; preset?: string } | null;
 }
 export interface JoinRequestItem {
   id: string;
@@ -256,7 +258,7 @@ export function RoomSidebar({
               aria-label={`Member ${member.name}`}
             >
               <div>
-                <span className="avatar">{member.name[0]}</span>
+                <PersonAvatar name={member.name} picture={member.picture} />
                 <div className="member-identity">
                   <strong>
                     {member.name}

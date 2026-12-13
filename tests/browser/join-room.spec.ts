@@ -199,6 +199,8 @@ test("mobile guests can join from a pasted invitation URL", async ({
   await page
     .getByRole("button", { name: "Continue as guest", exact: true })
     .click();
+  // Invited guests then choose how they appear in the room.
+  await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Coffee with friends", exact: true }),
   ).toBeVisible();

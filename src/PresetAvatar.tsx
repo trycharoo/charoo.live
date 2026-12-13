@@ -499,3 +499,26 @@ export function PresetAvatar({
     </svg>
   );
 }
+// A member's picture in lists: premade avatar, shared photo, or initial.
+export function PersonAvatar({
+  name,
+  picture,
+}: {
+  name: string;
+  picture?: { url?: string; preset?: string } | null;
+}) {
+  return (
+    <span className="avatar">
+      {isPresetAvatar(picture?.preset) ? (
+        <PresetAvatar
+          id={picture.preset}
+          title={presetAvatarLabel(picture.preset)}
+        />
+      ) : picture?.url ? (
+        <img src={picture.url} alt="" />
+      ) : (
+        name[0] || "?"
+      )}
+    </span>
+  );
+}

@@ -3,7 +3,7 @@ import { RoomSidebar } from "./RoomSidebar";
 import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
-import { isPresetAvatar } from "./PresetAvatar";
+import { isPresetAvatar, PersonAvatar } from "./PresetAvatar";
 import { QuickChatAvatarPicker } from "./QuickChatAvatarPicker";
 import {
   QuickChatDisclosure,
@@ -238,6 +238,62 @@ function JoinProfileFields({ profile }: { profile?: Profile }) {
     </>
   );
 }
+// "Join as": how a person appears inside one group room.
+function JoinAsFields({
+  user,
+  avatar,
+  onAvatar,
+  photoVersion,
+  disabled,
+}: {
+  user: User;
+  avatar: string;
+  onAvatar: (id: string) => void;
+  photoVersion: number;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <QuickChatAvatarPicker
+        displayName={user.displayName}
+        value={avatar}
+        onChange={onAvatar}
+        photoVersion={photoVersion}
+        disabled={disabled}
+        legend="Join as"
+        note="Members of this room see this picture."
+      />
+      <div className="form-grid">
+        <label>
+          Age (optional)
+          <input
+            type="number"
+            name="personaAge"
+            min={18}
+            max={120}
+            step={1}
+            placeholder="Optional"
+            defaultValue={user.profile.age ?? ""}
+          />
+        </label>
+        <label>
+          Location (optional)
+          <input
+            name="personaRegion"
+            maxLength={80}
+            placeholder="City or region"
+            defaultValue={user.profile.region}
+          />
+        </label>
+      </div>
+    </>
+  );
+}
+const personaFromForm = (form: HTMLFormElement, avatar: string) => ({
+  avatar,
+  age: field(form, "personaAge") ? Number(field(form, "personaAge")) : null,
+  region: field(form, "personaRegion").trim(),
+});
 export function App() {
   const {
     preferences: themePreferences,
@@ -280,6 +336,7 @@ export function App() {
     [createAfterGuest, setCreateAfterGuest] = useState(false),
     [avatarDraft, setAvatarDraft] = useState("photo"),
     [photoVersion, setPhotoVersion] = useState(0),
+    [joinRoomId, setJoinRoomId] = useState<string | null>(null),
     [avatarSaving, setAvatarSaving] = useState<string | null>(null),
     [unseenMessage, setUnseenMessage] = useState(false),
     [pending, setPending] = useState<any[]>([]),
@@ -326,6 +383,8 @@ export function App() {
   const ws = useRef<Realtime | null>(null),
     activeRef = useRef<any>(null),
     userRef = useRef<User | null>(null),
+    // The "Join as" choice for the invited room, sent with the join.
+    joinPersona = useRef<ReturnType<typeof personaFromForm> | null>(null),
     queueStartedAt = useRef<number | null>(null),
     statusRef = useRef(status),
     actionRef = useRef<(e: any) => void>(() => {}),
@@ -613,7 +672,10 @@ export function App() {
     const t = new URLSearchParams(location.hash.slice(1)).get("room");
     if (t) {
       try {
-        const result = await api("/shared/join", "POST", { token: t });
+        const result = await api("/shared/join", "POST", {
+          token: t,
+          persona: joinPersona.current ?? undefined,
+        });
         if (result.pending) {
           setPendingJoin({
             roomId: result.roomId,
@@ -1161,8 +1223,12 @@ export function App() {
       setCsrf(value.csrf);
       setUser(value.user);
       userRef.current = value.user;
-      setJoinProfilePending(false);
-      setModal(createAfterGuest && !hasRoomInvite ? "shared" : null);
+      // Invited guests still choose how they appear in the room.
+      if (hasRoomInvite) setModal("joinProfile");
+      else {
+        setJoinProfilePending(false);
+        setModal(createAfterGuest ? "shared" : null);
+      }
       setCreateAfterGuest(false);
     });
   }
@@ -1170,13 +1236,18 @@ export function App() {
     e.preventDefault();
     const form = e.currentTarget;
     await act(async () => {
-      const value = await api(
-        "/me/profile",
-        "PATCH",
-        profileFromForm(form, userRef.current?.profile),
-      );
-      setUser(value);
-      userRef.current = value;
+      const previous = userRef.current!.profile,
+        displayName = field(form, "displayName").trim();
+      joinPersona.current = personaFromForm(form, avatarDraft);
+      // Only a changed nickname needs a profile write.
+      if (displayName !== previous.displayName) {
+        const value = await api("/me/profile", "PATCH", {
+          ...previous,
+          displayName,
+        });
+        setUser(value);
+        userRef.current = value;
+      }
       setModal(null);
       setJoinProfilePending(false);
     });
@@ -1615,6 +1686,28 @@ export function App() {
     isPresetAvatar(userRef.current?.profile.quickChatAvatar)
       ? userRef.current!.profile.quickChatAvatar!
       : "photo";
+  useEffect(() => {
+    if (modal === "joinProfile") setAvatarDraft(defaultAvatar());
+  }, [modal]);
+  const openJoinAs = (roomId: string) => {
+    setAvatarDraft(defaultAvatar());
+    setJoinRoomId(roomId);
+    setModal("joinAs");
+  };
+  async function joinPublicRoom(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget,
+      roomId = joinRoomId;
+    if (!roomId) return;
+    await act(async () => {
+      await api(`/rooms/${roomId}/join`, "POST", {
+        persona: personaFromForm(form, avatarDraft),
+      });
+      setModal(null);
+      await openRoom(roomId);
+      await loadSocial();
+    });
+  }
   const toggleQuickChat = () => {
     if (!user) {
       setModal("guest");
@@ -2131,13 +2224,7 @@ export function App() {
                         </div>
                         <button
                           className="join-button"
-                          onClick={() =>
-                            act(async () => {
-                              await api(`/rooms/${r.id}/join`, "POST", {});
-                              await openRoom(r.id);
-                              await loadSocial();
-                            })
-                          }
+                          onClick={() => openJoinAs(r.id)}
                         >
                           Join the conversation <ArrowUpRight size={18} />
                         </button>
@@ -2658,10 +2745,26 @@ export function App() {
                 <div className="list">
                   {contacts.map((c) => (
                     <div key={c.id}>
-                      <span className="avatar">{c.display_name[0]}</span>
+                      <PersonAvatar
+                        name={c.display_name}
+                        picture={
+                          c.picture_id
+                            ? {
+                                url: `/api/rooms/${c.room_id}/pictures/${c.id}/content?pictureId=${c.picture_id}`,
+                              }
+                            : null
+                        }
+                      />
                       <span>
                         {c.display_name}
-                        <small>Mutually connected</small>
+                        <small className="contact-profile">
+                          {[c.age ? `Age ${c.age}` : "", c.gender, c.region]
+                            .filter(Boolean)
+                            .join(" · ") || "Mutually connected"}
+                        </small>
+                        {c.bio && (
+                          <small className="contact-profile">{c.bio}</small>
+                        )}
                       </span>
                       <button
                         className="text-button"
@@ -2752,7 +2855,6 @@ export function App() {
                           .split(",")
                           .map((s) => s.trim())
                           .filter(Boolean),
-                        aslVisibility: field(f, "visibility"),
                         quickChatAvatar: field(f, "quickChatAvatar") || "photo",
                       });
                       setUser(r);
@@ -2792,20 +2894,10 @@ export function App() {
                       defaultValue={user.profile.interests.join(", ")}
                     />
                   </label>
-                  <label>
-                    Age, sex and region visibility
-                    <select
-                      name="visibility"
-                      defaultValue={user.profile.aslVisibility}
-                    >
-                      <option value="private">Private</option>
-                      <option value="contacts_only">Contacts only</option>
-                      <option value="public">Share in group rooms</option>
-                    </select>
-                  </label>
                   <p className="form-note">
-                    This applies to group rooms. In quick chat your name, age,
-                    sex and location are always shown after five messages each.
+                    Quick chat shows your name, age, sex and location after five
+                    messages each. Contacts always see them. In group rooms you
+                    choose what to show each time you join.
                   </p>
                   <QuickChatAvatarPicker
                     displayName={user.displayName}
@@ -3913,8 +4005,8 @@ export function App() {
               </p>
               <JoinProfileFields />
               <p className="form-note">
-                Age and sex are optional and stay private unless you change your
-                profile visibility.
+                Age and sex are optional. Quick chat shows them after five
+                messages each; in group rooms you choose what to show.
               </p>
               <label className="checkbox">
                 <input type="checkbox" required />I agree to be respectful and
@@ -3932,12 +4024,45 @@ export function App() {
               </button>
             </form>
           ) : modal === "joinProfile" ? (
-            <form onSubmit={completeJoinProfile}>
+            <form className="quick-avatar-form" onSubmit={completeJoinProfile}>
               <p>
-                Confirm your nickname before entering the invited room. Age and
-                sex are optional and follow your profile visibility setting.
+                Confirm your nickname and choose how members of this room see
+                you.
               </p>
-              <JoinProfileFields profile={user?.profile} />
+              <label>
+                Nickname
+                <input
+                  name="displayName"
+                  required
+                  minLength={2}
+                  maxLength={40}
+                  autoComplete="nickname"
+                  defaultValue={user?.profile.displayName || ""}
+                />
+              </label>
+              {user && (
+                <JoinAsFields
+                  user={user}
+                  avatar={avatarDraft}
+                  onAvatar={setAvatarDraft}
+                  photoVersion={photoVersion}
+                  disabled={busy}
+                />
+              )}
+              <button className="button" disabled={busy}>
+                Join room <ArrowRight size={16} />
+              </button>
+            </form>
+          ) : modal === "joinAs" && user ? (
+            <form className="quick-avatar-form" onSubmit={joinPublicRoom}>
+              <p>Choose how members of this room see you.</p>
+              <JoinAsFields
+                user={user}
+                avatar={avatarDraft}
+                onAvatar={setAvatarDraft}
+                photoVersion={photoVersion}
+                disabled={busy}
+              />
               <button className="button" disabled={busy}>
                 Join room <ArrowRight size={16} />
               </button>
