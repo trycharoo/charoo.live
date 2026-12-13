@@ -72,6 +72,10 @@ The ASL visibility select is removed; `aslVisibility` stays an optional legacy f
 
 [Matcher](../../celld/durable-objects/matcher.ts) stores approximate lat/lon/max_km (added columns) and filters with `withinReach`; both people's limits must allow the pair, and unknown locations ignore limits. The quick-chat prompt has a distance slider, a **No limit** toggle and **Show on map** ([DistanceMap](../../src/DistanceMap.tsx): OSM tiles with `referrerPolicy="strict-origin-when-cross-origin"` because the site sends `Referrer-Policy: same-origin`, radius circle at the tile zoom's scale; `GET /api/match/location`); the CSP allows images from `tile.openstreetmap.org`. Coverage: [match-distance.test.ts](../../tests/match-distance.test.ts) and [distance-map.spec.ts](../../tests/browser/distance-map.spec.ts). Not verified: real Cloudflare `request.cf` geo (needs a deployed preview). Not deployed.
 
+### Sidebar account chip and notifications button (2026-12-13)
+
+The sidebar account chip shows the person's own profile photo and signs out through an icon button; the profile page's notifications control is a secondary button. No backend change. Coverage: [sign-out.spec.ts](../../tests/browser/sign-out.spec.ts). PASS (whole PR): `pnpm typecheck`, `pnpm test`, and the Playwright suite against local `wrangler dev`. Not deployed.
+
 ### Integrated avatar and bio (FR-11, FR-12; 2026-11-17)
 
 The separate photo panel is removed. [ProfilePicture](../../src/ProfilePicture.tsx) now places the saved image or initial in a native avatar button in the identity card. Mouse/keyboard activation opens the native file chooser; repeated uploads keep the existing authenticated flow, private storage, pending/error/retry states and authoritative completion check. [App](../../src/App.tsx) exposes the existing `profile.bio` as a clearly labeled 300-character Bio field, saves it through the existing authenticated profile PATCH, and displays only the saved bio in the owner's card. [Styles](../../src/style.css) keep portrait photos cropped inside the avatar and long bio/error text within the card. No backend endpoint, schema, dependency or visibility rule was added.

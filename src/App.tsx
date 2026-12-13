@@ -419,6 +419,7 @@ export function App() {
     [createAfterGuest, setCreateAfterGuest] = useState(false),
     [avatarDraft, setAvatarDraft] = useState("photo"),
     [photoVersion, setPhotoVersion] = useState(0),
+    [myPhotoUrl, setMyPhotoUrl] = useState<string | null>(null),
     [joinRoomId, setJoinRoomId] = useState<string | null>(null),
     [avatarSaving, setAvatarSaving] = useState<string | null>(null),
     [unseenMessage, setUnseenMessage] = useState(false),
@@ -814,6 +815,17 @@ export function App() {
       }
     } catch {}
   }
+  // Sidebar account chip shows the signed-in person's own profile photo.
+  useEffect(() => {
+    if (!user?.id) return setMyPhotoUrl(null);
+    let live = true;
+    api<{ picture: { url: string } | null }>("/profile/picture")
+      .then((s) => live && setMyPhotoUrl(s.picture?.url ?? null))
+      .catch(() => live && setMyPhotoUrl(null));
+    return () => {
+      live = false;
+    };
+  }, [user?.id, photoVersion]);
   useEffect(() => {
     if (!bootstrapped.current) {
       bootstrapped.current = true;
@@ -1977,36 +1989,43 @@ export function App() {
               )}
               {user ? (
                 <>
-                  <button
-                    className="user-mini"
-                    onClick={() => choosePage("profile")}
-                  >
-                    <span className="avatar">{user.displayName[0]}</span>
-                    <span>
-                      {user.displayName}
-                      <small>
-                        {user.verified
-                          ? "Verified member"
-                          : "Guest · temporary identity"}
-                      </small>
-                    </span>
-                  </button>
-                  <button
-                    className="quiet"
-                    onClick={() =>
-                      act(async () => {
-                        await api("/auth/logout", "POST", {});
-                        setUser(null);
-                        setCsrf("");
-                        setActive(null);
-                        setConversations([]);
-                        setPending([]);
-                      })
-                    }
-                  >
-                    <LogOut size={15} />
-                    Sign out
-                  </button>
+                  <div className="account-row">
+                    <button
+                      className="user-mini"
+                      onClick={() => choosePage("profile")}
+                    >
+                      <PersonAvatar
+                        name={user.displayName}
+                        picture={myPhotoUrl ? { url: myPhotoUrl } : null}
+                      />
+                      <span>
+                        {user.displayName}
+                        <small>
+                          {user.verified
+                            ? "Verified member"
+                            : "Guest · temporary identity"}
+                        </small>
+                      </span>
+                    </button>
+                    <button
+                      className="sign-out-icon"
+                      aria-label="Sign out"
+                      title="Sign out"
+                      disabled={busy}
+                      onClick={() =>
+                        act(async () => {
+                          await api("/auth/logout", "POST", {});
+                          setUser(null);
+                          setCsrf("");
+                          setActive(null);
+                          setConversations([]);
+                          setPending([]);
+                        })
+                      }
+                    >
+                      <LogOut size={17} />
+                    </button>
+                  </div>
                 </>
               ) : (
                 <button onClick={() => setModal("guest")}>
@@ -3002,7 +3021,8 @@ export function App() {
                   </button>
                 </form>
                 <button
-                  className="text-button"
+                  className="button secondary notification-button"
+                  disabled={busy}
                   onClick={() =>
                     act(async () => {
                       if (!("Notification" in window))
@@ -3018,7 +3038,7 @@ export function App() {
                     })
                   }
                 >
-                  Enable browser notifications
+                  <Bell size={16} /> Enable browser notifications
                 </button>
                 <h2>Blocked members</h2>
                 <div className="list">

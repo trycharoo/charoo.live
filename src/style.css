@@ -5540,6 +5540,11 @@ canvas {
     font-size: 11px;
   }
 }
+.notification-button {
+  align-self: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+}
 .distance-slider {
   display: grid;
   gap: 6px;
@@ -5600,4 +5605,27 @@ canvas {
 }
 .distance-map figcaption {
   font-size: 11px;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar .account-row {
+  border-top: 2px solid var(--text);
+}
+.sidebar .account-row .user-mini {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+}
+.sidebar .account-row .sign-out-icon {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
 }
