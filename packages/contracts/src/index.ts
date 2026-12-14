@@ -41,8 +41,20 @@ export const profileSchema = z.object({
   region: z.string().trim().max(80),
   bio: z.string().trim().max(300),
   interests: z.array(z.string().trim().min(1).max(30)).max(10),
-  aslVisibility: visibility,
+  // Legacy: no longer shown or enforced; kept so stored profiles still parse.
+  aslVisibility: visibility.optional(),
   quickChatAvatar: quickChatAvatar.default("photo"),
+});
+// How a person appears inside one group room, chosen when they join it.
+export const roomPersonaSchema = z.object({
+  avatar: quickChatAvatar,
+  age: z.number().int().min(18).max(120).nullable(),
+  region: z.string().trim().max(80),
+});
+export type RoomPersona = z.infer<typeof roomPersonaSchema>;
+// Quick-chat distance limit in km; null means anywhere.
+export const matchSchema = z.object({
+  maxKm: z.number().int().min(5).max(20000).nullable().default(null),
 });
 const communityConsentSchema = z.union([
   z.object({ communityConsent: z.literal(true) }),

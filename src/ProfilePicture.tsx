@@ -10,9 +10,11 @@ type PictureStatus = {
 export function ProfilePicture({
   displayName,
   children,
+  onUploaded,
 }: {
   displayName: string;
   children: ReactNode;
+  onUploaded?: () => void;
 }) {
   const [status, setStatus] = useState<PictureStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,6 +79,7 @@ export function ProfilePicture({
       if (completed.id !== initial.id || completed.state !== "APPROVED")
         throw new Error("Your picture could not be saved. Please try again.");
       await load();
+      onUploaded?.();
       if (mounted.current)
         setNotice(
           "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.",

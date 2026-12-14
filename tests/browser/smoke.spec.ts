@@ -46,6 +46,7 @@ test("Google sign-in confirms the profile before entering the invited room", asy
   let signedIn = false;
   let savedProfile: Profile | undefined;
   let joinedToken: string | undefined;
+  let joinedPersona: unknown;
   let account: User = {
     id: visualIds.user,
     displayName: "Google name",
@@ -96,6 +97,7 @@ test("Google sign-in confirms the profile before entering the invited room", asy
   });
   await page.route("**/api/shared/join", (route) => {
     joinedToken = route.request().postDataJSON().token;
+    joinedPersona = route.request().postDataJSON().persona;
     return route.fulfill({ json: { id: visualIds.group } });
   });
   await page.goto(`/#room=${roomToken}`);
@@ -112,21 +114,27 @@ test("Google sign-in confirms the profile before entering the invited room", asy
   await expect(page.getByRole("dialog")).toBeVisible();
   expect(joinedToken).toBeUndefined();
   await page.getByLabel("Nickname", { exact: true }).fill("Room nickname");
-  await page.getByLabel("Age (optional)", { exact: true }).fill("31");
+  // "Join as": room-only picture, age and location; not saved to the profile.
   await page
-    .getByLabel("Sex (optional)", { exact: true })
-    .selectOption("Other");
+    .getByRole("group", { name: "Join as" })
+    .getByRole("radio", { name: "Banana Cat" })
+    .check({ force: true });
+  await page.getByLabel("Age (optional)", { exact: true }).fill("31");
+  await page.getByLabel("Location (optional)", { exact: true }).fill("Cebu");
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Coffee with friends", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(joinedToken).toBe(roomToken);
+  expect(joinedPersona).toEqual({
+    avatar: "banana-cat",
+    age: 31,
+    region: "Cebu",
+  });
   expect(savedProfile).toEqual({
     ...account.profile,
     displayName: "Room nickname",
-    age: 31,
-    gender: "Other",
     region: "Manila",
     bio: "Keep this bio",
     interests: ["Coffee"],
@@ -269,6 +277,9 @@ test("desktop guest creates an unlisted room, sends a message, and reloads the s
       .fill("Coffee guest");
     await guestPage.getByRole("checkbox").check();
     await guestPage.getByRole("button", { name: "Continue as guest" }).click();
+    await guestPage
+      .getByRole("button", { name: "Join room", exact: true })
+      .click();
     await expect(
       guestPage.getByText(/Request to join.*is pending/),
     ).toBeVisible();

@@ -45,6 +45,7 @@ async function openQuickChat(page: Page) {
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
 }
 
@@ -384,4 +385,109 @@ test("message history displays the quoted sender and reply text", async ({
   await expect(message.locator(".message-quote span")).toHaveText(
     "Would you like to meet at the coffee shop?",
   );
+});
+
+test("the chat jumps to the newest message even when the history page is full", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const room = snapshot({ count: 0 });
+  const message = (n: number, text = `Message number ${n}`) => ({
+    id: `40000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    roomId: room.id,
+    senderId: n % 2 ? visualIds.peer : visualIds.user,
+    name: "Stranger",
+    text,
+    createdAt: new Date(Date.UTC(2026, 10, 17, 0, 0, n)).toISOString(),
+    clientMessageId: `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    replyTo: null,
+    attachmentId: null,
+    reactions: {},
+  });
+  // The endpoint returns a fixed-size page: sending keeps the count at 50.
+  let history = Array.from({ length: 50 }, (_, i) => message(i + 1));
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  await page.route(`**/api/rooms/${room.id}/messages`, (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      const sent = { ...message(51, body.text), senderId: visualIds.user };
+      sent.clientMessageId = body.clientMessageId;
+      history = [...history.slice(1), sent];
+      return route.fulfill({ json: { id: sent.id } });
+    }
+    return route.fulfill({ json: { messages: history, next: "older" } });
+  });
+  const distanceFromBottom = () =>
+    page
+      .locator(".messages")
+      .evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight);
+
+  await openQuickChat(page);
+  await expect(page.locator(".messages .message")).toHaveCount(50);
+  await expect.poll(distanceFromBottom).toBeLessThan(2);
+
+  await page.locator(".messages").evaluate((box) => (box.scrollTop = 0));
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("The newest message");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(
+    page.locator(".messages .message:not(.pending)").last(),
+  ).toContainText("The newest message");
+  await expect(page.locator(".messages .message:not(.pending)")).toHaveCount(
+    50,
+  );
+  await expect.poll(distanceFromBottom).toBeLessThan(2);
+});
+
+test("a new message while scrolled up shows a floating pill that jumps down", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  // A group room refreshes when the tab becomes visible, which lets the test
+  // deliver an incoming message without a live socket.
+  const room = { ...snapshot({ count: 0 }), type: "SHARED_GROUP" };
+  const message = (n: number) => ({
+    id: `40000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    roomId: room.id,
+    senderId: visualIds.peer,
+    name: "Milo",
+    text: `Message number ${n}`,
+    createdAt: new Date(Date.UTC(2026, 10, 17, 0, 0, n)).toISOString(),
+    clientMessageId: `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    replyTo: null,
+    attachmentId: null,
+    reactions: {},
+  });
+  let history = Array.from({ length: 50 }, (_, i) => message(i + 1));
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  await page.route(`**/api/rooms/${room.id}/messages`, (route) =>
+    route.fulfill({ json: { messages: history, next: "older" } }),
+  );
+  const box = page.locator(".messages");
+  const distanceFromBottom = () =>
+    box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const pill = page.getByRole("button", { name: "New message" });
+
+  await openQuickChat(page);
+  await expect.poll(distanceFromBottom).toBeLessThan(2);
+  await box.evaluate((el) => (el.scrollTop = 0));
+  history = [...history.slice(1), message(51)];
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(page.getByText("Message number 51")).toBeAttached();
+  await expect(pill).toBeVisible();
+  expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
+  await pill.click();
+  await expect.poll(distanceFromBottom).toBeLessThan(2);
+  await expect(pill).toHaveCount(0);
 });

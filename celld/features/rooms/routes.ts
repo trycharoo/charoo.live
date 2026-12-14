@@ -1,5 +1,11 @@
 import type { Hono } from "hono";
-import { z, roomSchema, messageSchema } from "@charoo/contracts";
+import {
+  z,
+  roomSchema,
+  messageSchema,
+  matchSchema,
+  roomPersonaSchema,
+} from "@charoo/contracts";
 import {
   all,
   first,
@@ -56,10 +62,33 @@ function withPublicShareUrl<T>(c: HttpContext, value: T): T {
   return rewriteShareUrl(value, configuredPrefix, publicPrefix) as T;
 }
 
+// Cloudflare's approximate (city-level) request location; absent when `cf` is missing (unit tests).
+function approxLocation(c: HttpContext) {
+  const cf = c.req.raw.cf as
+    | { latitude?: string; longitude?: string }
+    | undefined;
+  const lat = Number(cf?.latitude),
+    lon = Number(cf?.longitude);
+  return cf?.latitude && Number.isFinite(lat) && Number.isFinite(lon)
+    ? { lat, lon }
+    : null;
+}
 export function roomRoutes(app: Hono<HttpEnv>) {
-  app.post("/api/match", async (c) =>
-    c.json(unwrap(await c.env.MATCHER.getByName("charoo").match(actor(c)))),
+  app.post("/api/match", body(matchSchema), async (c) =>
+    c.json(
+      unwrap(
+        await c.env.MATCHER.getByName("charoo").match(actor(c), {
+          maxKm: c.get("input").maxKm,
+          at: approxLocation(c),
+        }),
+      ),
+    ),
   );
+  // The person's own approximate location, for the distance map.
+  app.get("/api/match/location", (c) => {
+    actor(c);
+    return c.json({ at: approxLocation(c) });
+  });
   app.delete("/api/match", async (c) => {
     unwrap(await c.env.MATCHER.getByName("charoo").cancel(actor(c)));
     return c.body(null, 204);
@@ -141,7 +170,12 @@ export function roomRoutes(app: Hono<HttpEnv>) {
   });
   app.post(
     "/api/shared/join",
-    body(z.object({ token: z.string().min(30).max(100) })),
+    body(
+      z.object({
+        token: z.string().min(30).max(100),
+        persona: roomPersonaSchema.optional(),
+      }),
+    ),
     async (c) => {
       const tokenHash = await hash(c.get("input").token),
         r = await first(
@@ -156,6 +190,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
           unwrap(
             await roomStub(c.env, r.room_id).command(actor(c), "join", {
               tokenHash,
+              persona: c.get("input").persona,
             }),
           ),
         ),
@@ -187,12 +222,16 @@ export function roomRoutes(app: Hono<HttpEnv>) {
   app.get("/api/rooms/:roomId/socket", (c) =>
     roomStub(c.env, uuid(c.req.param("roomId"))).fetch(socketRequest(c)),
   );
-  app.post("/api/rooms/:roomId/join", async (c) => {
-    const result = withPublicShareUrl(c, await command(c, "join"));
-    if (result && typeof result === "object" && "pending" in result)
-      return c.json(result, 202);
-    return c.json(result ?? {});
-  });
+  app.post(
+    "/api/rooms/:roomId/join",
+    body(z.object({ persona: roomPersonaSchema.optional() })),
+    async (c) => {
+      const result = withPublicShareUrl(c, await command(c, "join"));
+      if (result && typeof result === "object" && "pending" in result)
+        return c.json(result, 202);
+      return c.json(result ?? {});
+    },
+  );
   app.get("/api/rooms/:roomId/join-status", async (c) =>
     c.json(await command(c, "join_status")),
   );

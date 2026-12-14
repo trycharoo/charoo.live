@@ -90,6 +90,7 @@ for (const viewport of sizes) {
     await page.goto("/");
     await navigate(page, "Quick chat");
     await page.getByRole("button", { name: "Find a conversation" }).click();
+    await page.getByRole("button", { name: "Start quick chat" }).click();
     const card = page.getByLabel("Quick chat sharing", { exact: true });
     await expect(card).toContainText("Your profile picture is visible to them");
     await noOverflow(page);

@@ -3,12 +3,9 @@ import { RoomSidebar } from "./RoomSidebar";
 import { JoinRoomForm } from "./JoinRoomForm";
 import { ThemeSettings } from "./ThemeSettings";
 import { ProfilePicture } from "./ProfilePicture";
-import {
-  PresetAvatar,
-  isPresetAvatar,
-  presetAvatarIds,
-  presetAvatarLabel,
-} from "./PresetAvatar";
+import { isPresetAvatar, PersonAvatar } from "./PresetAvatar";
+import { DistanceMap } from "./DistanceMap";
+import { QuickChatAvatarPicker } from "./QuickChatAvatarPicker";
 import {
   QuickChatDisclosure,
   QuickChatKeepChatting,
@@ -16,6 +13,7 @@ import {
 import { useTheme } from "./useTheme";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   lazy,
@@ -47,6 +45,7 @@ import {
   Flag,
   Clock,
   Bell,
+  MapPin,
   ChevronDown,
   ChevronLeft,
   Check,
@@ -241,6 +240,143 @@ function JoinProfileFields({ profile }: { profile?: Profile }) {
     </>
   );
 }
+// "Join as": how a person appears inside one group room.
+function JoinAsFields({
+  user,
+  avatar,
+  onAvatar,
+  photoVersion,
+  disabled,
+}: {
+  user: User;
+  avatar: string;
+  onAvatar: (id: string) => void;
+  photoVersion: number;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <QuickChatAvatarPicker
+        displayName={user.displayName}
+        value={avatar}
+        onChange={onAvatar}
+        photoVersion={photoVersion}
+        disabled={disabled}
+        legend="Join as"
+        note="Members of this room see this picture."
+      />
+      <div className="form-grid">
+        <label>
+          Age (optional)
+          <input
+            type="number"
+            name="personaAge"
+            min={18}
+            max={120}
+            step={1}
+            placeholder="Optional"
+            defaultValue={user.profile.age ?? ""}
+          />
+        </label>
+        <label>
+          Location (optional)
+          <input
+            name="personaRegion"
+            maxLength={80}
+            placeholder="City or region"
+            defaultValue={user.profile.region}
+          />
+        </label>
+      </div>
+    </>
+  );
+}
+const personaFromForm = (form: HTMLFormElement, avatar: string) => ({
+  avatar,
+  age: field(form, "personaAge") ? Number(field(form, "personaAge")) : null,
+  region: field(form, "personaRegion").trim(),
+});
+// Quick-chat distance limit, kept on this device. null means anywhere.
+const distanceSteps = [5, 10, 25, 50, 100, 250, 500, 1000, null] as const;
+const savedMaxKm = (): number | null => {
+  const v = Number(localStorage.getItem("charoo.maxKm"));
+  return distanceSteps.includes(v as never) ? v : null;
+};
+function DistanceSlider() {
+  const [km, setKm] = useState(savedMaxKm),
+    // Where "No limit" returns to when switched off.
+    [lastKm, setLastKm] = useState(() => savedMaxKm() ?? 50),
+    [map, setMap] = useState<
+      "closed" | "loading" | "none" | { lat: number; lon: number }
+    >("closed");
+  const choose = (next: number | null) => {
+    setKm(next);
+    if (next) {
+      setLastKm(next);
+      localStorage.setItem("charoo.maxKm", String(next));
+    } else localStorage.removeItem("charoo.maxKm");
+  };
+  const label = km ? `Up to ${km} km` : "No limit";
+  return (
+    <div className="distance-slider">
+      <label htmlFor="match-distance">
+        <span>
+          Match distance <strong>{label}</strong>
+        </span>
+      </label>
+      <input
+        id="match-distance"
+        type="range"
+        min={0}
+        max={distanceSteps.length - 1}
+        step={1}
+        value={distanceSteps.indexOf(km as never)}
+        aria-valuetext={label}
+        onChange={(e) => choose(distanceSteps[Number(e.target.value)] ?? null)}
+      />
+      <div className="distance-controls">
+        <button
+          type="button"
+          className="button small secondary"
+          aria-pressed={km === null}
+          onClick={() => choose(km === null ? lastKm : null)}
+        >
+          No limit
+        </button>
+        <button
+          type="button"
+          className="button small secondary"
+          aria-expanded={map !== "closed"}
+          onClick={async () => {
+            if (map !== "closed") return setMap("closed");
+            setMap("loading");
+            try {
+              const r = await api<{ at: { lat: number; lon: number } | null }>(
+                "/match/location",
+              );
+              setMap(r.at ?? "none");
+            } catch {
+              setMap("none");
+            }
+          }}
+        >
+          <MapPin size={14} /> {map === "closed" ? "Show on map" : "Hide map"}
+        </button>
+      </div>
+      {map === "loading" && <p className="form-note">Finding your area…</p>}
+      {map === "none" && (
+        <p className="form-note">
+          Your approximate location isn't available right now, so no map can be
+          shown. Matching ignores the limit until it is.
+        </p>
+      )}
+      {typeof map === "object" && <DistanceMap at={map} km={km} />}
+      <small className="form-note">
+        Based on your approximate network location. Both people's limits apply.
+      </small>
+    </div>
+  );
+}
 export function App() {
   const {
     preferences: themePreferences,
@@ -281,6 +417,12 @@ export function App() {
     [connected, setConnected] = useState(false),
     [mobileNav, setMobileNav] = useState(false),
     [createAfterGuest, setCreateAfterGuest] = useState(false),
+    [avatarDraft, setAvatarDraft] = useState("photo"),
+    [photoVersion, setPhotoVersion] = useState(0),
+    [myPhotoUrl, setMyPhotoUrl] = useState<string | null>(null),
+    [joinRoomId, setJoinRoomId] = useState<string | null>(null),
+    [avatarSaving, setAvatarSaving] = useState<string | null>(null),
+    [unseenMessage, setUnseenMessage] = useState(false),
     [pending, setPending] = useState<any[]>([]),
     [reply, setReply] = useState<Message | null>(null),
     [typing, setTyping] = useState(false),
@@ -325,6 +467,8 @@ export function App() {
   const ws = useRef<Realtime | null>(null),
     activeRef = useRef<any>(null),
     userRef = useRef<User | null>(null),
+    // The "Join as" choice for the invited room, sent with the join.
+    joinPersona = useRef<ReturnType<typeof personaFromForm> | null>(null),
     queueStartedAt = useRef<number | null>(null),
     statusRef = useRef(status),
     actionRef = useRef<(e: any) => void>(() => {}),
@@ -332,6 +476,9 @@ export function App() {
       new Map<string, { resolve: () => void; reject: () => void }>(),
     ),
     chatEnd = useRef<HTMLDivElement>(null),
+    messagesBox = useRef<HTMLDivElement>(null),
+    chatPinned = useRef(true),
+    lastChatTail = useRef({ roomId: "", tail: "" }),
     shareLinkInput = useRef<HTMLInputElement>(null),
     typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     typingSentAt = useRef(0),
@@ -609,7 +756,10 @@ export function App() {
     const t = new URLSearchParams(location.hash.slice(1)).get("room");
     if (t) {
       try {
-        const result = await api("/shared/join", "POST", { token: t });
+        const result = await api("/shared/join", "POST", {
+          token: t,
+          persona: joinPersona.current ?? undefined,
+        });
         if (result.pending) {
           setPendingJoin({
             roomId: result.roomId,
@@ -665,6 +815,17 @@ export function App() {
       }
     } catch {}
   }
+  // Sidebar account chip shows the signed-in person's own profile photo.
+  useEffect(() => {
+    if (!user?.id) return setMyPhotoUrl(null);
+    let live = true;
+    api<{ picture: { url: string } | null }>("/profile/picture")
+      .then((s) => live && setMyPhotoUrl(s.picture?.url ?? null))
+      .catch(() => live && setMyPhotoUrl(null));
+    return () => {
+      live = false;
+    };
+  }, [user?.id, photoVersion]);
   useEffect(() => {
     if (!bootstrapped.current) {
       bootstrapped.current = true;
@@ -879,7 +1040,7 @@ export function App() {
           await timeoutSearch();
           return;
         }
-        const result = await api("/match", "POST", {});
+        const result = await api("/match", "POST", { maxKm: savedMaxKm() });
         if (queueStartedAt.current !== startedAt) return;
         if (result.roomId) await connectMatch(result.roomId);
         else if (result.timedOut) await timeoutSearch();
@@ -1100,13 +1261,52 @@ export function App() {
       ws.current?.close();
     };
   }, [user?.id, getCsrf()]);
-  useEffect(() => {
-    chatEnd.current?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
-  }, [messages.length]);
+  // Jump to the newest message. Keyed on the last message (not the count):
+  // the history endpoint returns a fixed-size page, so the count stops
+  // changing once a chat is long, and older pages are prepended.
+  const activePending = active
+    ? pending.filter((p) => p.roomId === active.id)
+    : [];
+  const chatTail = [
+    messages[messages.length - 1]?.id || "",
+    activePending.length,
+    activePending[activePending.length - 1]?.clientMessageId || "",
+    typing ? "typing" : "",
+  ].join("|");
+  useLayoutEffect(() => {
+    const roomId = active?.id || "";
+    const box = messagesBox.current;
+    if (!roomId || !box) return;
+    const previous = lastChatTail.current;
+    lastChatTail.current = { roomId, tail: chatTail };
+    const switched = previous.roomId !== roomId;
+    if (!switched && previous.tail === chatTail) return;
+    const last = messages[messages.length - 1],
+      // Only a newly arrived own message counts; a typing-indicator change
+      // must not drag a reader who scrolled up back down.
+      newLast = !previous.tail.startsWith(`${last?.id}|`),
+      ownNew =
+        activePending.length > 0 || (newLast && last?.senderId === user?.id);
+    // Follow new messages unless the person scrolled up to read history;
+    // their own sends always bring them back down. Jump instantly so rapid
+    // messages cannot interrupt a smooth scroll halfway.
+    if (!switched && !ownNew && !chatPinned.current) {
+      // Scrolled up: flag a new incoming message instead of jumping.
+      if (!previous.tail.startsWith(`${messages[messages.length - 1]?.id}|`))
+        setUnseenMessage(true);
+      return;
+    }
+    chatPinned.current = true;
+    setUnseenMessage(false);
+    box.scrollTop = box.scrollHeight;
+  }, [active?.id, chatTail]);
+  const jumpToNewest = () => {
+    const box = messagesBox.current;
+    if (!box) return;
+    chatPinned.current = true;
+    setUnseenMessage(false);
+    box.scrollTop = box.scrollHeight;
+  };
   async function startGuest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -1118,8 +1318,12 @@ export function App() {
       setCsrf(value.csrf);
       setUser(value.user);
       userRef.current = value.user;
-      setJoinProfilePending(false);
-      setModal(createAfterGuest && !hasRoomInvite ? "shared" : null);
+      // Invited guests still choose how they appear in the room.
+      if (hasRoomInvite) setModal("joinProfile");
+      else {
+        setJoinProfilePending(false);
+        setModal(createAfterGuest ? "shared" : null);
+      }
       setCreateAfterGuest(false);
     });
   }
@@ -1127,13 +1331,18 @@ export function App() {
     e.preventDefault();
     const form = e.currentTarget;
     await act(async () => {
-      const value = await api(
-        "/me/profile",
-        "PATCH",
-        profileFromForm(form, userRef.current?.profile),
-      );
-      setUser(value);
-      userRef.current = value;
+      const previous = userRef.current!.profile,
+        displayName = field(form, "displayName").trim();
+      joinPersona.current = personaFromForm(form, avatarDraft);
+      // Only a changed nickname needs a profile write.
+      if (displayName !== previous.displayName) {
+        const value = await api("/me/profile", "PATCH", {
+          ...previous,
+          displayName,
+        });
+        setUser(value);
+        userRef.current = value;
+      }
       setModal(null);
       setJoinProfilePending(false);
     });
@@ -1535,7 +1744,7 @@ export function App() {
       await loadSocial();
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const r = await api("/match", "POST", {});
+      const r = await api("/match", "POST", { maxKm: savedMaxKm() });
       if (r.roomId) await connectMatch(r.roomId);
       else if (r.timedOut) {
         queueStartedAt.current = null;
@@ -1545,21 +1754,83 @@ export function App() {
         notify("Looking for someone new…");
       }
     });
+  // Saves the quick-chat picture right away, keeping the rest of the profile.
+  async function saveQuickChatAvatar(id: string) {
+    const current = userRef.current || user;
+    if (!current) return false;
+    // Profiles saved before avatars existed have no value: that means photo.
+    const previous = isPresetAvatar(current.profile.quickChatAvatar)
+      ? current.profile.quickChatAvatar
+      : "photo";
+    if (previous === id) return true;
+    let saved = false;
+    setAvatarSaving(id);
+    await act(async () => {
+      const r = await api("/me/profile", "PATCH", {
+        ...current.profile,
+        quickChatAvatar: id,
+      });
+      setUser(r);
+      userRef.current = r;
+      saved = true;
+    });
+    setAvatarSaving(null);
+    return saved;
+  }
+  const defaultAvatar = () =>
+    isPresetAvatar(userRef.current?.profile.quickChatAvatar)
+      ? userRef.current!.profile.quickChatAvatar!
+      : "photo";
+  useEffect(() => {
+    if (modal === "joinProfile") setAvatarDraft(defaultAvatar());
+  }, [modal]);
+  const openJoinAs = (roomId: string) => {
+    setAvatarDraft(defaultAvatar());
+    setJoinRoomId(roomId);
+    setModal("joinAs");
+  };
+  async function joinPublicRoom(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget,
+      roomId = joinRoomId;
+    if (!roomId) return;
+    await act(async () => {
+      await api(`/rooms/${roomId}/join`, "POST", {
+        persona: personaFromForm(form, avatarDraft),
+      });
+      setModal(null);
+      await openRoom(roomId);
+      await loadSocial();
+    });
+  }
   const toggleQuickChat = () => {
     if (!user) {
       setModal("guest");
       return;
     }
-    act(async () => {
-      if (queue) {
+    if (queue) {
+      act(async () => {
         queueStartedAt.current = null;
         setQueue(false);
         await api("/match", "DELETE");
-        return;
-      }
+      });
+      return;
+    }
+    // Ask how they want to appear before each new quick chat.
+    setAvatarDraft(
+      isPresetAvatar(user.profile.quickChatAvatar)
+        ? user.profile.quickChatAvatar
+        : "photo",
+    );
+    setModal("quickAvatar");
+  };
+  const startQuickChat = async () => {
+    if (!(await saveQuickChatAvatar(avatarDraft))) return;
+    setModal(null);
+    act(async () => {
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const result = await api("/match", "POST", {});
+      const result = await api("/match", "POST", { maxKm: savedMaxKm() });
       if (result.roomId) await connectMatch(result.roomId);
       else if (result.timedOut) {
         queueStartedAt.current = null;
@@ -1718,36 +1989,43 @@ export function App() {
               )}
               {user ? (
                 <>
-                  <button
-                    className="user-mini"
-                    onClick={() => choosePage("profile")}
-                  >
-                    <span className="avatar">{user.displayName[0]}</span>
-                    <span>
-                      {user.displayName}
-                      <small>
-                        {user.verified
-                          ? "Verified member"
-                          : "Guest · temporary identity"}
-                      </small>
-                    </span>
-                  </button>
-                  <button
-                    className="quiet"
-                    onClick={() =>
-                      act(async () => {
-                        await api("/auth/logout", "POST", {});
-                        setUser(null);
-                        setCsrf("");
-                        setActive(null);
-                        setConversations([]);
-                        setPending([]);
-                      })
-                    }
-                  >
-                    <LogOut size={15} />
-                    Sign out
-                  </button>
+                  <div className="account-row">
+                    <button
+                      className="user-mini"
+                      onClick={() => choosePage("profile")}
+                    >
+                      <PersonAvatar
+                        name={user.displayName}
+                        picture={myPhotoUrl ? { url: myPhotoUrl } : null}
+                      />
+                      <span>
+                        {user.displayName}
+                        <small>
+                          {user.verified
+                            ? "Verified member"
+                            : "Guest · temporary identity"}
+                        </small>
+                      </span>
+                    </button>
+                    <button
+                      className="sign-out-icon"
+                      aria-label="Sign out"
+                      title="Sign out"
+                      disabled={busy}
+                      onClick={() =>
+                        act(async () => {
+                          await api("/auth/logout", "POST", {});
+                          setUser(null);
+                          setCsrf("");
+                          setActive(null);
+                          setConversations([]);
+                          setPending([]);
+                        })
+                      }
+                    >
+                      <LogOut size={17} />
+                    </button>
+                  </div>
                 </>
               ) : (
                 <button onClick={() => setModal("guest")}>
@@ -2048,13 +2326,7 @@ export function App() {
                         </div>
                         <button
                           className="join-button"
-                          onClick={() =>
-                            act(async () => {
-                              await api(`/rooms/${r.id}/join`, "POST", {});
-                              await openRoom(r.id);
-                              await loadSocial();
-                            })
-                          }
+                          onClick={() => openJoinAs(r.id)}
                         >
                           Join the conversation <ArrowUpRight size={18} />
                         </button>
@@ -2575,10 +2847,26 @@ export function App() {
                 <div className="list">
                   {contacts.map((c) => (
                     <div key={c.id}>
-                      <span className="avatar">{c.display_name[0]}</span>
+                      <PersonAvatar
+                        name={c.display_name}
+                        picture={
+                          c.picture_id
+                            ? {
+                                url: `/api/rooms/${c.room_id}/pictures/${c.id}/content?pictureId=${c.picture_id}`,
+                              }
+                            : null
+                        }
+                      />
                       <span>
                         {c.display_name}
-                        <small>Mutually connected</small>
+                        <small className="contact-profile">
+                          {[c.age ? `Age ${c.age}` : "", c.gender, c.region]
+                            .filter(Boolean)
+                            .join(" · ") || "Mutually connected"}
+                        </small>
+                        {c.bio && (
+                          <small className="contact-profile">{c.bio}</small>
+                        )}
                       </span>
                       <button
                         className="text-button"
@@ -2618,7 +2906,11 @@ export function App() {
             </h1>
             {user ? (
               <>
-                <ProfilePicture key={user.id} displayName={user.displayName}>
+                <ProfilePicture
+                  key={user.id}
+                  displayName={user.displayName}
+                  onUploaded={() => setPhotoVersion((v) => v + 1)}
+                >
                   <div className="profile-status-copy">
                     <h2>{user.displayName}</h2>
                     <p>
@@ -2665,7 +2957,6 @@ export function App() {
                           .split(",")
                           .map((s) => s.trim())
                           .filter(Boolean),
-                        aslVisibility: field(f, "visibility"),
                         quickChatAvatar: field(f, "quickChatAvatar") || "photo",
                       });
                       setUser(r);
@@ -2705,56 +2996,22 @@ export function App() {
                       defaultValue={user.profile.interests.join(", ")}
                     />
                   </label>
-                  <label>
-                    Age, sex and region visibility
-                    <select
-                      name="visibility"
-                      defaultValue={user.profile.aslVisibility}
-                    >
-                      <option value="private">Private</option>
-                      <option value="contacts_only">Contacts only</option>
-                      <option value="public">Share in group rooms</option>
-                    </select>
-                  </label>
                   <p className="form-note">
-                    This applies to group rooms. In quick chat your name, age,
-                    sex and location are always shown after five messages each.
+                    Quick chat shows your name, age, sex and location after five
+                    messages each. Contacts always see them. In group rooms you
+                    choose what to show each time you join.
                   </p>
-                  <fieldset className="avatar-choice">
-                    <legend>Quick chat picture</legend>
-                    <p className="form-note">
-                      After ten messages each, the other person sees this.
-                    </p>
-                    <div className="avatar-choice-grid">
-                      {["photo", ...presetAvatarIds].map((id) => (
-                        <label className="avatar-choice-option" key={id}>
-                          <input
-                            type="radio"
-                            name="quickChatAvatar"
-                            value={id}
-                            aria-label={
-                              isPresetAvatar(id)
-                                ? presetAvatarLabel(id)
-                                : "My photo"
-                            }
-                            defaultChecked={
-                              (isPresetAvatar(user.profile.quickChatAvatar)
-                                ? user.profile.quickChatAvatar
-                                : "photo") === id
-                            }
-                          />
-                          {isPresetAvatar(id) ? (
-                            <PresetAvatar id={id} />
-                          ) : (
-                            <span className="avatar">
-                              {user.displayName[0]}
-                            </span>
-                          )}
-                          {!isPresetAvatar(id) && <span>My photo</span>}
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
+                  <QuickChatAvatarPicker
+                    displayName={user.displayName}
+                    value={avatarSaving ?? user.profile.quickChatAvatar}
+                    photoVersion={photoVersion}
+                    disabled={busy}
+                    onChange={(id) =>
+                      saveQuickChatAvatar(id).then(
+                        (saved) => saved && notify("Quick chat picture saved."),
+                      )
+                    }
+                  />
                   <p className="form-note">
                     Your email is never shown to other members. Share only an
                     approximate region.
@@ -2764,7 +3021,8 @@ export function App() {
                   </button>
                 </form>
                 <button
-                  className="text-button"
+                  className="button secondary notification-button"
+                  disabled={busy}
                   onClick={() =>
                     act(async () => {
                       if (!("Notification" in window))
@@ -2780,7 +3038,7 @@ export function App() {
                     })
                   }
                 >
-                  Enable browser notifications
+                  <Bell size={16} /> Enable browser notifications
                 </button>
                 <h2>Blocked members</h2>
                 <div className="list">
@@ -2889,7 +3147,17 @@ export function App() {
                       </div>
                     </div>
                   )}
-                <div className="messages" aria-live="polite">
+                <div
+                  className="messages"
+                  aria-live="polite"
+                  ref={messagesBox}
+                  onScroll={(e) => {
+                    const box = e.currentTarget;
+                    chatPinned.current =
+                      box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+                    if (chatPinned.current) setUnseenMessage(false);
+                  }}
+                >
                   {messageNext && (
                     <button
                       className="text-button"
@@ -3050,6 +3318,15 @@ export function App() {
                   )}
                   {typing && <p className="typing">Someone is typing…</p>}
                   <div ref={chatEnd} />
+                  {unseenMessage && (
+                    <button
+                      type="button"
+                      className="new-message-pill"
+                      onClick={jumpToNewest}
+                    >
+                      New message <ChevronDown size={16} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 <form className="composer" onSubmit={sendMessage}>
                   {isMuted && (
@@ -3705,23 +3982,25 @@ export function App() {
                   : "A room starts with you"
                 : modal === "newChat"
                   ? "Start a conversation"
-                  : modal === "email"
-                    ? "Sign in to Charoo"
-                    : modal === "joinProfile"
-                      ? "Join this room"
-                      : modal === "share"
-                        ? "Your room is ready"
-                        : modal === "invite"
-                          ? "Invite people to your room"
-                          : modal === "report"
-                            ? "Help keep Charoo safe"
-                            : modal === "editRoom"
-                              ? "Your room, your topic"
-                              : modal === "public"
-                                ? "Start a public conversation"
-                                : modal === "kick"
-                                  ? `Remove ${kickTarget?.name || "member"}`
-                                  : "Create your room"
+                  : modal === "quickAvatar"
+                    ? "How do you want to appear?"
+                    : modal === "email"
+                      ? "Sign in to Charoo"
+                      : modal === "joinProfile" || modal === "joinAs"
+                        ? "Join this room"
+                        : modal === "share"
+                          ? "Your room is ready"
+                          : modal === "invite"
+                            ? "Invite people to your room"
+                            : modal === "report"
+                              ? "Help keep Charoo safe"
+                              : modal === "editRoom"
+                                ? "Your room, your topic"
+                                : modal === "public"
+                                  ? "Start a public conversation"
+                                  : modal === "kick"
+                                    ? `Remove ${kickTarget?.name || "member"}`
+                                    : "Create your room"
           }
           onClose={() => {
             setModal(null);
@@ -3793,7 +4072,33 @@ export function App() {
               </div>
             </div>
           )}
-          {modal === "newChat" ? null : modal === "joinUrl" ? (
+          {modal === "newChat" ? null : modal === "quickAvatar" && user ? (
+            <form
+              className="quick-avatar-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void startQuickChat();
+              }}
+            >
+              <p>
+                After ten messages each, the other person sees your picture. Use
+                your profile photo or pick a premade avatar.
+              </p>
+              <QuickChatAvatarPicker
+                displayName={user.displayName}
+                value={avatarDraft}
+                photoVersion={photoVersion}
+                disabled={busy}
+                legend="Your quick chat picture"
+                note=""
+                onChange={setAvatarDraft}
+              />
+              <DistanceSlider />
+              <button className="button" disabled={busy}>
+                Start quick chat <ArrowRight size={16} />
+              </button>
+            </form>
+          ) : modal === "joinUrl" ? (
             <JoinRoomForm onJoin={joinRoomFromUrl} />
           ) : modal === "guest" ? (
             <form onSubmit={startGuest}>
@@ -3804,8 +4109,8 @@ export function App() {
               </p>
               <JoinProfileFields />
               <p className="form-note">
-                Age and sex are optional and stay private unless you change your
-                profile visibility.
+                Age and sex are optional. Quick chat shows them after five
+                messages each; in group rooms you choose what to show.
               </p>
               <label className="checkbox">
                 <input type="checkbox" required />I agree to be respectful and
@@ -3823,12 +4128,45 @@ export function App() {
               </button>
             </form>
           ) : modal === "joinProfile" ? (
-            <form onSubmit={completeJoinProfile}>
+            <form className="quick-avatar-form" onSubmit={completeJoinProfile}>
               <p>
-                Confirm your nickname before entering the invited room. Age and
-                sex are optional and follow your profile visibility setting.
+                Confirm your nickname and choose how members of this room see
+                you.
               </p>
-              <JoinProfileFields profile={user?.profile} />
+              <label>
+                Nickname
+                <input
+                  name="displayName"
+                  required
+                  minLength={2}
+                  maxLength={40}
+                  autoComplete="nickname"
+                  defaultValue={user?.profile.displayName || ""}
+                />
+              </label>
+              {user && (
+                <JoinAsFields
+                  user={user}
+                  avatar={avatarDraft}
+                  onAvatar={setAvatarDraft}
+                  photoVersion={photoVersion}
+                  disabled={busy}
+                />
+              )}
+              <button className="button" disabled={busy}>
+                Join room <ArrowRight size={16} />
+              </button>
+            </form>
+          ) : modal === "joinAs" && user ? (
+            <form className="quick-avatar-form" onSubmit={joinPublicRoom}>
+              <p>Choose how members of this room see you.</p>
+              <JoinAsFields
+                user={user}
+                avatar={avatarDraft}
+                onAvatar={setAvatarDraft}
+                photoVersion={photoVersion}
+                disabled={busy}
+              />
               <button className="button" disabled={busy}>
                 Join room <ArrowRight size={16} />
               </button>

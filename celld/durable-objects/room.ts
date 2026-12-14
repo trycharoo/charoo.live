@@ -4,7 +4,13 @@ import {
 } from "../features/profile-pictures/state";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
-import { messageSchema, quickChatAvatar, z } from "@charoo/contracts";
+import {
+  messageSchema,
+  quickChatAvatar,
+  roomPersonaSchema,
+  z,
+  type RoomPersona,
+} from "@charoo/contracts";
 import {
   all,
   first,
@@ -90,6 +96,7 @@ export class Room extends DurableObject<Env> {
    CREATE TABLE IF NOT EXISTS charoo_attachments(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS charoo_calls(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS charoo_join_requests(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS charoo_personas(user_id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS charoo_outbox(id TEXT PRIMARY KEY,kind TEXT NOT NULL,payload TEXT NOT NULL);`);
   }
   private rows<T = any>(sql: string, ...params: any[]): T[] {
@@ -275,6 +282,44 @@ export class Room extends DurableObject<Env> {
     );
     return parsed.success ? parsed.data : "photo";
   }
+  // The "Join as" choice a member made for this group room.
+  private persona(userId: string): RoomPersona | undefined {
+    const r = this.rows(
+      "SELECT data FROM charoo_personas WHERE user_id=?",
+      userId,
+    )[0];
+    return r ? JSON.parse(r.data) : undefined;
+  }
+  // Whether other members of this room may see the person's real photo:
+  // quick chat after ten each (unless they picked an avatar), 1:1 rooms
+  // always, group rooms only when they joined as their photo.
+  private async photoShared(userId: string) {
+    const type = this.meta().type;
+    if (type === "STRANGER")
+      return (
+        this.disclosureEligible(10) &&
+        (await this.avatarChoice(userId)) === "photo"
+      );
+    if (type === "PRIVATE" || type === "CONTACT") return true;
+    return this.persona(userId)?.avatar === "photo";
+  }
+  private async pictureFor(userId: string) {
+    const persona = this.persona(userId),
+      type = this.meta().type;
+    if (
+      (type === "SHARED_GROUP" || type === "AVAILABLE_TONIGHT") &&
+      persona &&
+      persona.avatar !== "photo"
+    )
+      return { preset: persona.avatar };
+    if (!(await this.photoShared(userId))) return null;
+    const shown = await currentPicture(this.env, userId);
+    return shown
+      ? {
+          url: `/api/rooms/${this.meta().id}/pictures/${userId}/content?pictureId=${shown.id}`,
+        }
+      : null;
+  }
   private async wake(retryDelay = 1000) {
     const r = this.meta(),
       cfg = await settings(this.env),
@@ -424,6 +469,14 @@ export class Room extends DurableObject<Env> {
           403,
           "Guest access disabled",
         );
+        if (input.persona) {
+          const persona = roomPersonaSchema.parse(input.persona);
+          this.ctx.storage.sql.exec(
+            "INSERT INTO charoo_personas(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data",
+            u.id,
+            JSON.stringify(persona),
+          );
+        }
         // Public rooms join immediately. Link rooms knock first.
         if (r.type === "AVAILABLE_TONIGHT") {
           this.ctx.storage.transactionSync(() => {
@@ -582,13 +635,12 @@ export class Room extends DurableObject<Env> {
           }
           return this.snapshot(actor);
         case "picture.download": {
-          requireThat(this.disclosureEligible(10), 404, "Picture unavailable");
           const p = this.participant(input.userId);
           requireThat(p?.state === "JOINED", 404, "Picture unavailable");
           await user(env, p.user_id);
           // A person who chose a premade avatar never exposes their photo.
           requireThat(
-            (await this.avatarChoice(p.user_id)) === "photo",
+            await this.photoShared(p.user_id),
             404,
             "Picture unavailable",
           );
@@ -1239,9 +1291,9 @@ export class Room extends DurableObject<Env> {
       ? `${this.env.WEB_ORIGIN}/#room=${await decrypt(r.invite.ciphertext, this.env.MESSAGE_KEY, `room-invite:${r.id}`)}`
       : null;
   }
-  // Group rooms honour each owner's ASL visibility preference. In a quick chat
-  // the profile is mandatory (PD-03), so the preference does not apply; only an
-  // unavailable (expired, banned or suspended) account is hidden.
+  // Quick chat hides an unavailable (expired, banned or suspended) account.
+  // Elsewhere ASL comes from the room type: full profile in 1:1 rooms, the
+  // "Join as" persona in group rooms. There is no visibility preference.
   private async aslVisible(
     actor: Actor,
     u: { id: string; profile: any },
@@ -1257,16 +1309,7 @@ export class Room extends DurableObject<Env> {
         throw error;
       }
     }
-    let visible = u.id === actor.userId || u.profile.aslVisibility === "public";
-    if (u.profile.aslVisibility === "contacts_only") {
-      const [a, b] = [u.id, actor.userId].sort();
-      visible = !!(await first(
-        this.env,
-        "SELECT 1 FROM contacts WHERE user_a=? AND user_b=?",
-        [a, b],
-      ));
-    }
-    return visible;
+    return true;
   }
   // Quick-chat participants are "Stranger" until ASL unlocks; then the other
   // person's display name replaces it (only if their visibility allows).
@@ -1295,6 +1338,10 @@ export class Room extends DurableObject<Env> {
       if (!raw) continue;
       const u = { ...raw, profile: JSON.parse(raw.profile) };
       const visible = await this.aslVisible(actor, u, r.type === "STRANGER");
+      const persona =
+        r.type === "SHARED_GROUP" || r.type === "AVAILABLE_TONIGHT"
+          ? this.persona(u.id)
+          : undefined;
       profiles.push({
         id: u.id,
         name: this.displayName(r, actor, u, visible),
@@ -1305,13 +1352,20 @@ export class Room extends DurableObject<Env> {
             ? p.muted_until
             : null,
         asl:
-          (r.type !== "STRANGER" || r.asl_revealed) && visible
-            ? {
-                age: u.profile.age,
-                gender: u.profile.gender,
-                region: u.profile.region,
-              }
-            : null,
+          r.type === "SHARED_GROUP" || r.type === "AVAILABLE_TONIGHT"
+            ? persona
+              ? { age: persona.age, gender: "", region: persona.region }
+              : null
+            : (r.type !== "STRANGER" || r.asl_revealed) && visible
+              ? {
+                  age: u.profile.age,
+                  gender: u.profile.gender,
+                  region: u.profile.region,
+                }
+              : null,
+        // Quick chat reveals pictures through pictureSharing instead.
+        picture:
+          r.type === "STRANGER" ? undefined : await this.pictureFor(u.id),
       });
     }
     await this.permit(actor);

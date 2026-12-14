@@ -15,12 +15,50 @@ import {
 } from "../shared/data";
 import { result, requireThat, unwrap, type Result } from "../shared/errors";
 import { QUICK_CHAT_SEARCH_TIMEOUT_MS } from "@charoo/contracts";
+export type MatchSearch = {
+  maxKm: number | null;
+  at: { lat: number; lon: number } | null;
+};
+// Great-circle distance in km.
+export function distanceKm(
+  a: { lat: number; lon: number },
+  b: { lat: number; lon: number },
+) {
+  const rad = Math.PI / 180,
+    dLat = (b.lat - a.lat) * rad,
+    dLon = (b.lon - a.lon) * rad,
+    h =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+// Both people's limits must allow the pair. A limit needs both locations;
+// shortcut: an unknown location (no Cloudflare geo, e.g. unit tests) ignores
+// limits rather than blocking every match.
+export function withinReach(
+  me: MatchSearch,
+  other: { lat: number | null; lon: number | null; max_km: number | null },
+) {
+  const limit = Math.min(me.maxKm ?? Infinity, other.max_km ?? Infinity);
+  if (limit === Infinity || !me.at || other.lat == null || other.lon == null)
+    return true;
+  return distanceKm(me.at, { lat: other.lat, lon: other.lon }) <= limit;
+}
 export class Matcher extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS charoo_waiting(user_id TEXT PRIMARY KEY,queued_at INTEGER NOT NULL,until INTEGER NOT NULL)",
     );
+    // Added after launch: approximate location and distance limit per search.
+    const cols = ctx.storage.sql
+      .exec("SELECT name FROM pragma_table_info('charoo_waiting')")
+      .toArray()
+      .map((r) => r.name);
+    if (!cols.includes("lat"))
+      ctx.storage.sql.exec(
+        "ALTER TABLE charoo_waiting ADD COLUMN lat REAL; ALTER TABLE charoo_waiting ADD COLUMN lon REAL; ALTER TABLE charoo_waiting ADD COLUMN max_km REAL",
+      );
   }
   async status() {
     return {
@@ -36,6 +74,7 @@ export class Matcher extends DurableObject<Env> {
   }
   async match(
     actor: Actor,
+    search: MatchSearch = { maxKm: null, at: null },
   ): Promise<
     Result<{ roomId: string } | { queued: true } | { timedOut: true }>
   > {
@@ -109,20 +148,24 @@ export class Matcher extends DurableObject<Env> {
           queuedAt + QUICK_CHAT_SEARCH_TIMEOUT_MS,
         );
         this.ctx.storage.sql.exec(
-          "INSERT INTO charoo_waiting(user_id,queued_at,until) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET until=excluded.until",
+          "INSERT INTO charoo_waiting(user_id,queued_at,until,lat,lon,max_km) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET until=excluded.until,lat=excluded.lat,lon=excluded.lon,max_km=excluded.max_km",
           u.id,
           queuedAt,
           leaseUntil,
+          search.at?.lat ?? null,
+          search.at?.lon ?? null,
+          search.maxKm,
         );
         for (const row of this.ctx.storage.sql
           .exec(
-            "SELECT user_id,queued_at FROM charoo_waiting WHERE until>? AND queued_at>? ORDER BY queued_at,user_id LIMIT 200",
+            "SELECT user_id,queued_at,lat,lon,max_km FROM charoo_waiting WHERE until>? AND queued_at>? ORDER BY queued_at,user_id LIMIT 200",
             now,
             now - QUICK_CHAT_SEARCH_TIMEOUT_MS,
           )
           .toArray()) {
           const id = row.user_id as string;
           if (id === u.id) continue;
+          if (!withinReach(search, row as any)) continue;
           if (
             Date.now() - Number(row.queued_at) >=
             QUICK_CHAT_SEARCH_TIMEOUT_MS
