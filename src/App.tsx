@@ -442,7 +442,7 @@ export function App() {
     [googleEnabled, setGoogleEnabled] = useState(false),
     [feedNext, setFeedNext] = useState<string | null>(null),
     [messageNext, setMessageNext] = useState<string | null>(null),
-    [install, setInstall] = useState<any>(null),
+    [install, setInstall] = useState<any>(() => (window as any).deferredInstall ?? null),
     [kicked, setKicked] = useState<{
       title: string;
       reason: string;
@@ -1982,7 +1982,13 @@ export function App() {
                 </span>
               </div>
               {install && (
-                <button onClick={() => install.prompt()}>
+                <button
+                  onClick={() => {
+                    install.prompt();
+                    setInstall(null); // the prompt event is single-use
+                    delete (window as any).deferredInstall; // else a remount revives the spent event
+                  }}
+                >
                   <Download size={16} />
                   Install Charoo
                 </button>
