@@ -443,6 +443,13 @@ export function App() {
     [feedNext, setFeedNext] = useState<string | null>(null),
     [messageNext, setMessageNext] = useState<string | null>(null),
     [install, setInstall] = useState<any>(() => (window as any).deferredInstall ?? null),
+    [installHelp, setInstallHelp] = useState(false),
+    // iOS has no install event, so offer the button whenever we're not already running installed
+    [installed, setInstalled] = useState(
+      () =>
+        matchMedia("(display-mode: standalone)").matches ||
+        (navigator as any).standalone === true,
+    ),
     [kicked, setKicked] = useState<{
       title: string;
       reason: string;
@@ -906,8 +913,13 @@ export function App() {
       e.preventDefault();
       setInstall(e);
     };
+    const done = () => setInstalled(true);
     window.addEventListener("beforeinstallprompt", listener);
-    return () => window.removeEventListener("beforeinstallprompt", listener);
+    window.addEventListener("appinstalled", done);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", listener);
+      window.removeEventListener("appinstalled", done);
+    };
   }, []);
   useEffect(() => {
     const invitationChanged = () => {
@@ -1981,9 +1993,10 @@ export function App() {
                   <small>Temporary rooms. Real conversations.</small>
                 </span>
               </div>
-              {install && (
+              {!installed && (
                 <button
                   onClick={() => {
+                    if (!install) return setInstallHelp(true);
                     install.prompt();
                     setInstall(null); // the prompt event is single-use
                     delete (window as any).deferredInstall; // else a remount revives the spent event
@@ -3899,6 +3912,23 @@ export function App() {
             </button>
           )}
         </div>
+      )}
+      {installHelp && (
+        <Modal title="Install Charoo" onClose={() => setInstallHelp(false)}>
+          {/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) ? (
+            <ol>
+              <li>Open this page in Safari (or Chrome on iOS 16.4+).</li>
+              <li>Tap the Share button.</li>
+              <li>Choose “Add to Home Screen”, then “Add”.</li>
+            </ol>
+          ) : (
+            <ol>
+              <li>Open your browser menu (⋮ or ☰).</li>
+              <li>Choose “Install app” or “Add to Home screen”.</li>
+            </ol>
+          )}
+        </Modal>
       )}
       {themeOpen && (
         <Modal
