@@ -358,6 +358,43 @@ export class AppCoordinator extends DurableObject<Env> {
             );
             return publicUser(await user(env, u.id));
           }
+          case "account.delete": {
+            requireThat(u, 401, "Sign in to continue");
+            requireThat(
+              u.role === "USER",
+              403,
+              "Staff accounts are removed by an operator",
+            );
+            // Anonymize now and mark expired; cleanup() then purges pictures and the row itself
+            // once the person's rooms and memberships are gone.
+            const rooms = await all(
+              env,
+              "SELECT id FROM room_index WHERE creator_id=? AND state='OPEN'",
+              [u.id],
+            );
+            await this.effect("user.revoke", { userId: u.id }, [
+              stmt(
+                env,
+                "UPDATE users SET email=NULL,verified=0,display_name='Deleted user',profile=?,guest_expires_at=? WHERE id=?",
+                [JSON.stringify(emptyProfile("Deleted user")), iso(), u.id],
+              ),
+              stmt(env, "DELETE FROM oauth_identities WHERE user_id=?", [u.id]),
+              stmt(env, "DELETE FROM email_tokens WHERE user_id=?", [u.id]),
+              stmt(env, "DELETE FROM sessions WHERE user_id=?", [u.id]),
+              ...rooms.map((r) =>
+                this.effectStatement(
+                  `account-room-close:${r.id}`,
+                  "room.close",
+                  {
+                    roomId: r.id,
+                    actorId: u.id,
+                  },
+                ),
+              ),
+              auditStatement(env, u.id, "user.delete", u.id),
+            ]);
+            return null;
+          }
           case "room.create": {
             requireThat(u, 401, "Sign in to continue");
             const b = roomSchema.parse(input);

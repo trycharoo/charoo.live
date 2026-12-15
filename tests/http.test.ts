@@ -616,6 +616,39 @@ describe("HTTP API", () => {
       ((await res.json()) as any[]).some((r) => r.action === "user.consent"),
     ).toBe(false);
   });
+  it("deletes an account: anonymizes and revokes sessions, staff are refused", async () => {
+    const f = await fixture(),
+      u = await f.guest(true),
+      staff = await f.guest(true, "MODERATOR");
+    await f.db
+      .prepare("UPDATE users SET email='gone@example.com' WHERE id=?")
+      .bind(u.actor.userId)
+      .run();
+    expect((await request(f, "/me", "DELETE", undefined, staff)).status).toBe(
+      403,
+    );
+    expect((await request(f, "/me", "DELETE", undefined, u)).status).toBe(204);
+    const row = (await f.db
+      .prepare("SELECT * FROM users WHERE id=?")
+      .bind(u.actor.userId)
+      .first()) as any;
+    expect(row).toMatchObject({
+      email: null,
+      verified: 0,
+      display_name: "Deleted user",
+    });
+    expect(
+      await f.db
+        .prepare("SELECT 1 FROM sessions WHERE user_id=?")
+        .bind(u.actor.userId)
+        .first(),
+    ).toBeNull();
+    expect(
+      await f.db
+        .prepare("SELECT 1 FROM audit_logs WHERE action='user.delete'")
+        .first(),
+    ).not.toBeNull();
+  });
   it("lists users for staff search", async () => {
     const f = await fixture(),
       u = await f.guest(),

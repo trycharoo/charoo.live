@@ -56,6 +56,7 @@ import {
   Archive,
   Coffee,
   Smile,
+  Trash2,
 } from "lucide-react";
 import {
   categories,
@@ -446,6 +447,7 @@ export function App() {
       () => (window as any).deferredInstall ?? null,
     ),
     [installHelp, setInstallHelp] = useState(false),
+    [deleteOpen, setDeleteOpen] = useState(false),
     // iOS has no install event, so offer the button whenever we're not already running installed
     [installed, setInstalled] = useState(
       () =>
@@ -3083,6 +3085,13 @@ export function App() {
                 >
                   <Bell size={16} /> Enable browser notifications
                 </button>
+                <button
+                  className="button secondary danger"
+                  disabled={busy}
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 size={16} /> Delete my account
+                </button>
                 <h2>Blocked members</h2>
                 <div className="list">
                   {blocks.map((b) => (
@@ -3936,6 +3945,37 @@ export function App() {
             </button>
           )}
         </div>
+      )}
+      {deleteOpen && (
+        <Modal
+          title="Delete your account?"
+          onClose={() => setDeleteOpen(false)}
+        >
+          <p>
+            This signs you out everywhere and erases your profile, email and
+            picture. Rooms you host are closed for everyone. Messages already
+            sent in other people's rooms disappear when those rooms expire. This
+            cannot be undone.
+          </p>
+          <button
+            className="button danger"
+            disabled={busy}
+            onClick={() =>
+              act(async () => {
+                await api("/me", "DELETE");
+                setDeleteOpen(false);
+                setUser(null);
+                setCsrf("");
+                setActive(null);
+                setConversations([]);
+                setPending([]);
+                notify("Your account was deleted.");
+              })
+            }
+          >
+            Delete forever
+          </button>
+        </Modal>
       )}
       {installHelp && (
         <Modal title="Install Charoo" onClose={() => setInstallHelp(false)}>
