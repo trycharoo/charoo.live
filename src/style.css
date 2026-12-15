@@ -5668,3 +5668,19 @@ canvas {
   place-items: center;
   border-radius: 8px;
 }
+@media (max-width: 640px) {
+  /* Room for the install icon next to Appearance and Sign in. */
+  .header-actions {
+    gap: 8px;
+  }
+  .header-actions .button {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 420px) {
+  /* Appearance stays in the menu; the header can't fit both icons and Sign in. */
+  .header-actions:has(.install-trigger):has(> .button)
+    .theme-trigger:not(.install-trigger) {
+    display: none;
+  }
+}

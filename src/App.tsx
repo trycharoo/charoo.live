@@ -442,7 +442,9 @@ export function App() {
     [googleEnabled, setGoogleEnabled] = useState(false),
     [feedNext, setFeedNext] = useState<string | null>(null),
     [messageNext, setMessageNext] = useState<string | null>(null),
-    [install, setInstall] = useState<any>(() => (window as any).deferredInstall ?? null),
+    [install, setInstall] = useState<any>(
+      () => (window as any).deferredInstall ?? null,
+    ),
     [installHelp, setInstallHelp] = useState(false),
     // iOS has no install event, so offer the button whenever we're not already running installed
     [installed, setInstalled] = useState(
@@ -1328,6 +1330,12 @@ export function App() {
         profile: profileFromForm(form),
       });
       setCsrf(value.csrf);
+  function installApp() {
+    if (!install) return setInstallHelp(true);
+    install.prompt();
+    setInstall(null); // the prompt event is single-use
+    delete (window as any).deferredInstall; // else a remount revives the spent event
+  }
       setUser(value.user);
       userRef.current = value.user;
       // Invited guests still choose how they appear in the room.
@@ -1994,14 +2002,7 @@ export function App() {
                 </span>
               </div>
               {!installed && (
-                <button
-                  onClick={() => {
-                    if (!install) return setInstallHelp(true);
-                    install.prompt();
-                    setInstall(null); // the prompt event is single-use
-                    delete (window as any).deferredInstall; // else a remount revives the spent event
-                  }}
-                >
+                <button onClick={installApp}>
                   <Download size={16} />
                   Install Charoo
                 </button>
@@ -2100,6 +2101,17 @@ export function App() {
             {user && (
               <span
                 className={`connection ${connected ? "on" : ""}`}
+            {!installed && (
+              // Phones hide the sidebar behind the menu, so offer install in the header too.
+              <button
+                className="theme-trigger install-trigger"
+                aria-label="Install Charoo"
+                title="Install Charoo"
+                onClick={installApp}
+              >
+                <Download size={18} /> <span>Install</span>
+              </button>
+            )}
                 role="status"
                 aria-label={connected ? "Online" : "Reconnecting"}
               >
@@ -3916,7 +3928,8 @@ export function App() {
       {installHelp && (
         <Modal title="Install Charoo" onClose={() => setInstallHelp(false)}>
           {/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-          (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) ? (
+          (navigator.maxTouchPoints > 1 &&
+            /Macintosh/.test(navigator.userAgent)) ? (
             <ol>
               <li>Open this page in Safari (or Chrome on iOS 16.4+).</li>
               <li>Tap the Share button.</li>
