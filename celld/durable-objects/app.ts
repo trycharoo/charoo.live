@@ -12,6 +12,7 @@ import {
   roomSchema,
   requestSchema,
   settingsSchema,
+  LEGAL_VERSION,
 } from "@charoo/contracts";
 import {
   all,
@@ -49,6 +50,14 @@ export class AppCoordinator extends DurableObject<Env> {
   }
   async ready() {
     return true;
+  }
+  // Proof of 18+ and Data Privacy Act consent; ids only, never contact details.
+  private consent(userId: string) {
+    return audit(this.env, userId, "user.consent", userId, {
+      version: LEGAL_VERSION,
+      adult: true,
+      privacy: true,
+    });
   }
   async command(
     actor: Actor | null,
@@ -99,6 +108,7 @@ export class AppCoordinator extends DurableObject<Env> {
                 iso(Date.now() + 604800000),
               ],
             );
+            await this.consent(id);
             return this.issue(id);
           }
           case "email": {
@@ -128,6 +138,7 @@ export class AppCoordinator extends DurableObject<Env> {
                 b.roomToken || null,
               ],
             );
+            await this.consent(id);
             return {
               email: b.email.toLowerCase(),
               token: t,
@@ -313,6 +324,8 @@ export class AppCoordinator extends DurableObject<Env> {
               );
               await env.DB.batch(writes);
             }
+            // Consent was required to start this flow (oauth.start body).
+            await this.consent(id);
             return this.issue(id, "google", actor?.sessionHash);
           }
           case "logout": {

@@ -452,6 +452,8 @@ export function App() {
         matchMedia("(display-mode: standalone)").matches ||
         (navigator as any).standalone === true,
     ),
+    [adultOk, setAdultOk] = useState(false),
+    [privacyOk, setPrivacyOk] = useState(false),
     [kicked, setKicked] = useState<{
       title: string;
       reason: string;
@@ -824,6 +826,13 @@ export function App() {
       }
     } catch {}
   }
+  // Consent is per sign-in: never leave the boxes pre-ticked for the next person on this device.
+  useEffect(() => {
+    if (modal !== "guest" && modal !== "email") {
+      setAdultOk(false);
+      setPrivacyOk(false);
+    }
+  }, [modal]);
   // Sidebar account chip shows the signed-in person's own profile photo.
   useEffect(() => {
     if (!user?.id) return setMyPhotoUrl(null);
@@ -1321,21 +1330,22 @@ export function App() {
     setUnseenMessage(false);
     box.scrollTop = box.scrollHeight;
   };
-  async function startGuest(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    await act(async () => {
-      const value = await api("/auth/guest", "POST", {
-        communityConsent: true,
-        profile: profileFromForm(form),
-      });
-      setCsrf(value.csrf);
   function installApp() {
     if (!install) return setInstallHelp(true);
     install.prompt();
     setInstall(null); // the prompt event is single-use
     delete (window as any).deferredInstall; // else a remount revives the spent event
   }
+  async function startGuest(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    await act(async () => {
+      const value = await api("/auth/guest", "POST", {
+        adultConsent: adultOk,
+        privacyConsent: privacyOk,
+        profile: profileFromForm(form),
+      });
+      setCsrf(value.csrf);
       setUser(value.user);
       userRef.current = value.user;
       // Invited guests still choose how they appear in the room.
@@ -1373,7 +1383,8 @@ export function App() {
     await act(async () => {
       const r = await api("/auth/email", "POST", {
         email: field(form, "email"),
-        communityConsent: true,
+        adultConsent: adultOk,
+        privacyConsent: privacyOk,
         roomToken:
           new URLSearchParams(location.hash.slice(1)).get("room") || undefined,
       });
@@ -1386,7 +1397,8 @@ export function App() {
       const roomToken =
         new URLSearchParams(location.hash.slice(1)).get("room") || undefined;
       const result = await api("/auth/google", "POST", {
-        communityConsent: true,
+        adultConsent: adultOk,
+        privacyConsent: privacyOk,
         roomToken,
         createRoom: createAfterGuest,
       });
@@ -2089,6 +2101,17 @@ export function App() {
             >
               <Plus size={16} /> New chat
             </button>
+            {!installed && (
+              // Phones hide the sidebar behind the menu, so offer install in the header too.
+              <button
+                className="theme-trigger install-trigger"
+                aria-label="Install Charoo"
+                title="Install Charoo"
+                onClick={installApp}
+              >
+                <Download size={18} /> <span>Install</span>
+              </button>
+            )}
             <button
               className="theme-trigger"
               aria-label="Customize theme"
@@ -2101,17 +2124,6 @@ export function App() {
             {user && (
               <span
                 className={`connection ${connected ? "on" : ""}`}
-            {!installed && (
-              // Phones hide the sidebar behind the menu, so offer install in the header too.
-              <button
-                className="theme-trigger install-trigger"
-                aria-label="Install Charoo"
-                title="Install Charoo"
-                onClick={installApp}
-              >
-                <Download size={18} /> <span>Install</span>
-              </button>
-            )}
                 role="status"
                 aria-label={connected ? "Online" : "Reconnecting"}
               >
@@ -4101,21 +4113,50 @@ export function App() {
               </button>
             </div>
           ) : null}
+          {["guest", "email"].includes(modal) && (
+            <fieldset className="legal-consent">
+              <legend>Before you continue</legend>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={adultOk}
+                  onChange={(e) => setAdultOk(e.target.checked)}
+                />
+                I confirm I am 18 years old or older.
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={privacyOk}
+                  onChange={(e) => setPrivacyOk(e.target.checked)}
+                />
+                <span>
+                  I agree to the{" "}
+                  <a href="/terms.html" target="_blank" rel="noopener">
+                    Terms of Use
+                  </a>{" "}
+                  and{" "}
+                  <a href="/privacy.html" target="_blank" rel="noopener">
+                    Privacy Notice
+                  </a>
+                  , and I consent to Charoo collecting and processing the
+                  personal data I provide as described there, under the Data
+                  Privacy Act of 2012 (RA 10173).
+                </span>
+              </label>
+            </fieldset>
+          )}
           {googleEnabled && ["guest", "email"].includes(modal) && (
             <div className="google-sign-in">
               <button
                 type="button"
                 className="google-button"
-                disabled={busy}
+                disabled={busy || !adultOk || !privacyOk}
                 onClick={signInWithGoogle}
               >
                 <img src="/google-g.png" width={20} height={20} alt="" />
                 Continue with Google
               </button>
-              <p className="form-note">
-                By continuing, you agree to be respectful and follow the host’s
-                room rules.
-              </p>
               <div className="auth-divider">
                 <span>or</span>
               </div>
@@ -4161,11 +4202,10 @@ export function App() {
                 Age and sex are optional. Quick chat shows them after five
                 messages each; in group rooms you choose what to show.
               </p>
-              <label className="checkbox">
-                <input type="checkbox" required />I agree to be respectful and
-                follow the host’s room rules.
-              </label>
-              <button className="button" disabled={busy}>
+              <button
+                className="button"
+                disabled={busy || !adultOk || !privacyOk}
+              >
                 Continue as guest <ArrowRight size={16} />
               </button>
               <button
@@ -4235,11 +4275,10 @@ export function App() {
                   placeholder="you@example.com"
                 />
               </label>
-              <label className="checkbox">
-                <input type="checkbox" required />I agree to be respectful and
-                follow the host’s room rules.
-              </label>
-              <button className="button" disabled={busy}>
+              <button
+                className="button"
+                disabled={busy || !adultOk || !privacyOk}
+              >
                 Send my sign-in link <ArrowRight size={16} />
               </button>
               {!user && (

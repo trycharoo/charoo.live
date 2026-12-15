@@ -195,7 +195,8 @@ test("mobile guests can join from a pasted invitation URL", async ({
     page.getByRole("button", { name: "Continue with Google", exact: true }),
   ).toBeVisible();
   await page.getByLabel("Nickname", { exact: true }).fill("Mobile friend");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
   await page
     .getByRole("button", { name: "Continue as guest", exact: true })
     .click();

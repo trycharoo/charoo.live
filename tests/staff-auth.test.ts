@@ -46,7 +46,7 @@ async function emailCredential(f: Fixture, userId: string) {
   return unwrap(
     await f.app.command(null, "email", {
       email: account.email,
-      communityConsent: true,
+      adultConsent: true, privacyConsent: true,
     }),
   );
 }
@@ -136,7 +136,7 @@ describe("staff authentication and auditing", () => {
         "POST",
         {
           email: "staff@example.com",
-          communityConsent: true,
+          adultConsent: true, privacyConsent: true,
         },
         undefined,
         origin,
@@ -156,7 +156,7 @@ describe("staff authentication and auditing", () => {
       "POST",
       {
         email: "staff@example.com",
-        communityConsent: true,
+        adultConsent: true, privacyConsent: true,
       },
       undefined,
       "https://foreign.example",
@@ -175,7 +175,7 @@ describe("staff authentication and auditing", () => {
         await f.app.command(null, "verify", { token: credential.token }),
       );
       let logs = (
-        await f.db.prepare("SELECT * FROM audit_logs ORDER BY rowid").all()
+        await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent' ORDER BY rowid").all()
       ).results;
       expect(logs).toHaveLength(1);
       expect(logs[0]).toMatchObject({
@@ -199,7 +199,7 @@ describe("staff authentication and auditing", () => {
           .first(),
       ).toBeNull();
       logs = (
-        await f.db.prepare("SELECT * FROM audit_logs ORDER BY rowid").all()
+        await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent' ORDER BY rowid").all()
       ).results;
       expect(logs).toHaveLength(2);
       expect(logs[1]).toMatchObject({
@@ -236,7 +236,7 @@ describe("staff authentication and auditing", () => {
         sessionHash: null,
       }),
     );
-    const logs = (await f.db.prepare("SELECT * FROM audit_logs").all()).results;
+    const logs = (await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'").all()).results;
     expect(logs).toHaveLength(1);
     expect(JSON.parse(logs[0].details)).toEqual({
       role: "ADMIN",
@@ -255,7 +255,7 @@ describe("staff authentication and auditing", () => {
       ),
     );
     expect(
-      (await f.db.prepare("SELECT * FROM audit_logs").all()).results,
+      (await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'").all()).results,
     ).toHaveLength(1);
   });
 
@@ -268,7 +268,7 @@ describe("staff authentication and auditing", () => {
       f.app.command(null, "verify", { token: credential.token }),
     ).rejects.toThrow("Injected storage interruption");
     expect(
-      (await f.db.prepare("SELECT * FROM audit_logs").all()).results,
+      (await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'").all()).results,
     ).toHaveLength(0);
     expect(
       (await f.db.prepare("SELECT * FROM sessions").all()).results,
@@ -291,11 +291,11 @@ describe("staff authentication and auditing", () => {
         .first(),
     ).not.toBeNull();
     expect(
-      (await f.db.prepare("SELECT * FROM audit_logs").all()).results,
+      (await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'").all()).results,
     ).toHaveLength(1);
     unwrap(await f.app.command(actor, "logout", {}));
     expect(
-      (await f.db.prepare("SELECT * FROM audit_logs").all()).results,
+      (await f.db.prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'").all()).results,
     ).toHaveLength(2);
   });
 

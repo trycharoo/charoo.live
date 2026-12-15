@@ -20,6 +20,8 @@ test("Google sign-in preserves the room invitation when the user cancels", async
   });
   await page.goto(`/#room=${roomToken}`);
   await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
   await page
     .getByRole("button", { name: "Continue with Google", exact: true })
     .click();
@@ -27,7 +29,7 @@ test("Google sign-in preserves the room invitation when the user cancels", async
     "Google sign-in was cancelled",
   );
   expect(started).toEqual({
-    communityConsent: true,
+    adultConsent: true, privacyConsent: true,
     roomToken,
     createRoom: false,
   });
@@ -102,6 +104,8 @@ test("Google sign-in confirms the profile before entering the invited room", asy
   });
   await page.goto(`/#room=${roomToken}`);
   await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
   await page
     .getByRole("button", { name: "Continue with Google", exact: true })
     .click();
@@ -219,7 +223,8 @@ test("desktop guest creates an unlisted room, sends a message, and reloads the s
   await page
     .getByLabel("Sex (optional)", { exact: true })
     .selectOption("Other");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
   await page.getByRole("button", { name: "Continue as guest" }).click();
   await expect(page.getByText("Guest · temporary identity")).toBeVisible();
   await expect(
@@ -275,7 +280,8 @@ test("desktop guest creates an unlisted room, sends a message, and reloads the s
     await guestPage
       .getByLabel("Nickname", { exact: true })
       .fill("Coffee guest");
-    await guestPage.getByRole("checkbox").check();
+    await guestPage.getByRole("checkbox", { name: /18 years/ }).check();
+    await guestPage.getByRole("checkbox", { name: /Terms of Use/ }).check();
     await guestPage.getByRole("button", { name: "Continue as guest" }).click();
     await guestPage
       .getByRole("button", { name: "Join room", exact: true })
@@ -485,7 +491,8 @@ test("mobile navigation, dialog and layout fit the viewport", async ({
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
   await page.getByRole("button", { name: "Continue as guest" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Toggle menu" }).click();

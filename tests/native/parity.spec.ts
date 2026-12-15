@@ -159,7 +159,7 @@ test("email upgrades keep the identity, rotate sessions and consume links once",
     const email = `${crypto.randomUUID()}@fixture.example`;
     expect(
       (
-        await a.api("/auth/email", "POST", { email, communityConsent: true })
+        await a.api("/auth/email", "POST", { email, adultConsent: true, privacyConsent: true })
       ).status(),
     ).toBe(200);
     const state = await (
@@ -208,7 +208,7 @@ test("email sign-in returns to the invited room in the browser", async ({
       (
         await guest.api("/auth/email", "POST", {
           email,
-          communityConsent: true,
+          adultConsent: true, privacyConsent: true,
           roomToken,
         })
       ).status(),
@@ -272,7 +272,7 @@ test("Google cancellation preserves browser binding, PKCE and invitation navigat
     const token = "a".repeat(43),
       start = await (
         await a.api("/auth/google", "POST", {
-          communityConsent: true,
+          adultConsent: true, privacyConsent: true,
           roomToken: token,
         })
       ).json(),
