@@ -4,6 +4,7 @@ import { app } from "../celld/http/app";
 import { trustedOrigin } from "../celld/http/context";
 import { iso, roomStub } from "../celld/shared/data";
 import { unwrap } from "../celld/shared/errors";
+import { LEGAL_VERSION } from "@charoo/contracts";
 const origin = "http://localhost:5173";
 afterEach(() => vi.unstubAllGlobals());
 async function request(
@@ -297,10 +298,27 @@ describe("HTTP API", () => {
     const f = await fixture();
     expect((await request(f, "/health")).status).toBe(200);
     expect((await request(f, "/auth/guest", "POST", {})).status).toBe(400);
+    for (const partial of [
+      { adultConsent: true },
+      { privacyConsent: true },
+      { communityConsent: true },
+    ])
+      expect((await request(f, "/auth/guest", "POST", partial)).status).toBe(
+        400,
+      );
     const r = await request(f, "/auth/guest", "POST", {
-      communityConsent: true,
+      adultConsent: true,
+      privacyConsent: true,
     });
     expect(r.status).toBe(201);
+    const consent = (await f.db
+      .prepare("SELECT * FROM audit_logs WHERE action='user.consent'")
+      .first()) as any;
+    expect(JSON.parse(consent.details)).toEqual({
+      version: LEGAL_VERSION,
+      adult: true,
+      privacy: true,
+    });
     expect(r.headers.get("set-cookie")).toContain("HttpOnly");
     expect(r.headers.get("x-request-id")).toBeTruthy();
     expect((await request(f, "/rooms")).status).toBe(401);
@@ -349,7 +367,8 @@ describe("HTTP API", () => {
         aslVisibility: "private",
       };
       const created = await request(f, "/auth/guest", "POST", {
-        communityConsent: true,
+        adultConsent: true,
+        privacyConsent: true,
         profile,
       });
       expect(created.status).toBe(201);
@@ -375,7 +394,8 @@ describe("HTTP API", () => {
       expect(
         (
           await request(f, "/auth/guest", "POST", {
-            communityConsent: true,
+            adultConsent: true,
+            privacyConsent: true,
             profile: {
               ...details,
               region: "",
@@ -467,8 +487,15 @@ describe("HTTP API", () => {
     const f = await fixture(),
       u = await f.guest();
     expect(
-      (await request(f, "/auth/google", "POST", { communityConsent: true }, u))
-        .status,
+      (
+        await request(
+          f,
+          "/auth/google",
+          "POST",
+          { adultConsent: true, privacyConsent: true },
+          u,
+        )
+      ).status,
     ).toBe(503);
     expect(
       (
@@ -476,7 +503,7 @@ describe("HTTP API", () => {
           f,
           "/auth/email",
           "POST",
-          { communityConsent: true, email: "a@example.com" },
+          { adultConsent: true, privacyConsent: true, email: "a@example.com" },
           u,
         )
       ).status,
@@ -548,8 +575,79 @@ describe("HTTP API", () => {
         .status,
     ).toBe(200);
     expect(
-      (await f.db.prepare("SELECT * FROM audit_logs").all()).results,
+      (
+        await f.db
+          .prepare("SELECT * FROM audit_logs WHERE action<>'user.consent'")
+          .all()
+      ).results,
     ).toHaveLength(1);
+  });
+  it("records email and Google consent and hides it from the staff audit view", async () => {
+    const f = await fixture(),
+      staff = await f.guest(true, "ADMIN");
+    unwrap(
+      await f.app.command(null, "email", {
+        email: "consent@example.com",
+        adultConsent: true,
+        privacyConsent: true,
+      }),
+    );
+    unwrap(
+      await f.app.command(null, "oauth.finish", {
+        identity: {
+          subject: "consent-google",
+          email: "consent@gmail.com",
+          name: "Friend",
+          emailAuthoritative: true,
+        },
+        sessionHash: null,
+      }),
+    );
+    const rows = (
+      await f.db
+        .prepare("SELECT * FROM audit_logs WHERE action='user.consent'")
+        .all()
+    ).results;
+    // Fixture guest + email request + Google sign-in.
+    expect(rows).toHaveLength(3);
+    const res = await request(f, "/admin/audit", "GET", undefined, staff);
+    expect(res.status).toBe(200);
+    expect(
+      ((await res.json()) as any[]).some((r) => r.action === "user.consent"),
+    ).toBe(false);
+  });
+  it("deletes an account: anonymizes and revokes sessions, staff are refused", async () => {
+    const f = await fixture(),
+      u = await f.guest(true),
+      staff = await f.guest(true, "MODERATOR");
+    await f.db
+      .prepare("UPDATE users SET email='gone@example.com' WHERE id=?")
+      .bind(u.actor.userId)
+      .run();
+    expect((await request(f, "/me", "DELETE", undefined, staff)).status).toBe(
+      403,
+    );
+    expect((await request(f, "/me", "DELETE", undefined, u)).status).toBe(204);
+    const row = (await f.db
+      .prepare("SELECT * FROM users WHERE id=?")
+      .bind(u.actor.userId)
+      .first()) as any;
+    expect(row).toMatchObject({
+      email: null,
+      verified: 0,
+      display_name: "Deleted user",
+    });
+    expect(
+      await f.db
+        .prepare("SELECT 1 FROM sessions WHERE user_id=?")
+        .bind(u.actor.userId)
+        .first(),
+    ).toBeNull();
+    expect(
+      await f.db
+        .prepare("SELECT 1 FROM audit_logs WHERE action='user.delete'")
+        .first(),
+    ).not.toBeNull();
   });
   it("lists users for staff search", async () => {
     const f = await fixture(),
@@ -649,7 +747,8 @@ describe("HTTP API", () => {
         },
         body: JSON.stringify({
           email: "preview@example.com",
-          communityConsent: true,
+          adultConsent: true,
+          privacyConsent: true,
         }),
       },
       f.env,

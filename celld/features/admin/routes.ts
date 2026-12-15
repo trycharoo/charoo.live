@@ -97,7 +97,7 @@ export function adminRoutes(app: Hono<HttpEnv>) {
       (
         await all(
           c.env,
-          "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100",
+          "SELECT * FROM audit_logs WHERE action<>'user.consent' ORDER BY created_at DESC LIMIT 100",
         )
       ).map((r) => ({ ...r, details: JSON.parse(r.details) })),
     );

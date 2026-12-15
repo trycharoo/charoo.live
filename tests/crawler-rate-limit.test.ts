@@ -352,7 +352,7 @@ describe("crawler request gateway", () => {
           "Content-Type": "application/json",
         },
         "POST",
-        JSON.stringify({ communityConsent: true }),
+        JSON.stringify({ adultConsent: true, privacyConsent: true }),
       );
     }
     for (let count = 0; count < 10; count++)

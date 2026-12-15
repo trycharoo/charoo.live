@@ -83,6 +83,11 @@ export function authRoutes(app: Hono<HttpEnv>) {
     sessionCookie(c, "", 0);
     return c.body(null, 204);
   });
+  app.delete("/api/me", async (c) => {
+    unwrap(await coordinator(c.env).command(actor(c), "account.delete", {}));
+    sessionCookie(c, "", 0);
+    return c.body(null, 204);
+  });
   app.patch("/api/me/profile", body(profileSchema), async (c) =>
     c.json(
       unwrap(

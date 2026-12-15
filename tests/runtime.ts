@@ -194,7 +194,7 @@ export async function fixture() {
   await apps.states.get("charoo")!.initialized;
   async function guest(verified = false, role = "USER") {
     const value = unwrap(
-      await app.command(null, "guest", { communityConsent: true }),
+      await app.command(null, "guest", { adultConsent: true, privacyConsent: true }),
     );
     const { hash } = await import("../celld/shared/crypto");
     const actor: Actor = {

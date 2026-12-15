@@ -25,7 +25,9 @@ self.addEventListener("fetch", (event) => {
   if (
     event.request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    url.pathname.startsWith("/api")
+    url.pathname.startsWith("/api") ||
+    // Static legal pages are not the app shell; caching them under "/" would show them offline.
+    url.pathname.endsWith(".html")
   )
     return;
   if (event.request.mode === "navigate") {

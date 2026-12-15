@@ -13,7 +13,7 @@ describe("Durable authorities and coordination", () => {
     const email = unwrap(
       await f.app.command(a.actor, "email", {
         email: "invite@example.com",
-        communityConsent: true,
+        adultConsent: true, privacyConsent: true,
         roomToken: invitation,
       }),
     );
@@ -42,7 +42,7 @@ describe("Durable authorities and coordination", () => {
       a = await f.guest();
     const email = unwrap(
       await f.app.command(a.actor, "email", {
-        communityConsent: true,
+        adultConsent: true, privacyConsent: true,
         email: "a@example.com",
       }),
     );

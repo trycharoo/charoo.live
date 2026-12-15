@@ -56,14 +56,16 @@ export type RoomPersona = z.infer<typeof roomPersonaSchema>;
 export const matchSchema = z.object({
   maxKm: z.number().int().min(5).max(20000).nullable().default(null),
 });
-const communityConsentSchema = z.union([
-  z.object({ communityConsent: z.literal(true) }),
-  // Keep existing clients working while the app switches to community consent.
-  z.object({ adultConsent: z.literal(true) }),
-]);
+// Bump when /terms.html or /privacy.html change materially; recorded with each consent.
+export const LEGAL_VERSION = "2026-12-15";
+// Sign-up must confirm 18+ and accept the Terms and Privacy Notice (Data Privacy Act of 2012).
+const consentSchema = z.object({
+  adultConsent: z.literal(true),
+  privacyConsent: z.literal(true),
+});
 export const guestSchema = z
   .object({ profile: profileSchema.optional() })
-  .and(communityConsentSchema);
+  .and(consentSchema);
 export const emailSchema = z
   .object({
     email: z.string().email().max(254),
@@ -72,7 +74,7 @@ export const emailSchema = z
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .optional(),
   })
-  .and(communityConsentSchema);
+  .and(consentSchema);
 export const roomSchema = z.object({
   clientOperationId: z
     .string()
