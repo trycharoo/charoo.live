@@ -1513,11 +1513,6 @@ export function App() {
   async function sendMessage(e: FormEvent) {
     e.preventDefault();
     if (!draft.trim() || !active || isMuted) return;
-    const payload = {
-      clientMessageId: randomUUID(),
-      text: draft.trim(),
-      replyTo: reply?.id,
-    };
     const replyPreview = reply
       ? {
           id: reply.id,
@@ -1528,6 +1523,15 @@ export function App() {
       : null;
     setDraft("");
     setReply(null);
+    await queueMessage(draft.trim(), reply?.id, replyPreview);
+  }
+  async function queueMessage(
+    text: string,
+    replyTo?: string,
+    replyPreview: object | null = null,
+  ) {
+    if (!active) return;
+    const payload = { clientMessageId: randomUUID(), text, replyTo };
     setPending((p) => [
       ...p,
       { ...payload, replyPreview, roomId: active.id, status: "sending" },
@@ -1938,6 +1942,7 @@ export function App() {
               setRejectReasons((prev) => ({ ...prev, [id]: value }))
             }
             onRespondJoin={respondJoinRequest}
+            onGameMessage={(text) => background(() => queueMessage(text))}
             onVideoInvite={(targetId) =>
               act(async () => {
                 await api("/calls", "POST", { roomId: active.id, targetId });

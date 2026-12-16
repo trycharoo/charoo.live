@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Room, User } from "@charoo/contracts";
 import { PersonAvatar } from "./PresetAvatar";
+import { GamesPanel } from "./Games";
 
 interface Member {
   id: string;
@@ -58,6 +59,7 @@ export function RoomSidebar({
   rejectReasons = {},
   onRejectReasonChange,
   onRespondJoin,
+  onGameMessage,
 }: {
   room: Room & {
     participants: Member[];
@@ -82,6 +84,7 @@ export function RoomSidebar({
   rejectReasons?: Record<string, string>;
   onRejectReasonChange?: (id: string, value: string) => void;
   onRespondJoin?: (requestId: string, accept: boolean) => void;
+  onGameMessage?: (text: string) => void;
 }) {
   const inviteLink = useRef<HTMLInputElement>(null);
   const pending = joinRequests.filter((r) => r.status === "PENDING");
@@ -148,6 +151,14 @@ export function RoomSidebar({
               : "Anyone with the link can request to join. You approve each request."}
           </p>
         </section>
+      )}
+      {isOwner && onGameMessage && (
+        <GamesPanel
+          key={room.id}
+          members={room.participants.filter((m) => m.id !== user?.id)}
+          busy={busy}
+          onSend={onGameMessage}
+        />
       )}
       {room.type === "SHARED_GROUP" && (
         <section
