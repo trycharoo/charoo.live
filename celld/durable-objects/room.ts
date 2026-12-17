@@ -1018,10 +1018,12 @@ export class Room extends DurableObject<Env> {
         }
         case "attachment.init": {
           const cfg = await settings(env);
+          // Without a scanner, only still images validated in-app can be shared (BE-06).
           requireThat(
-            env.MEDIA_SCANNER_URL && env.MEDIA_SCANNER_TOKEN,
+            (env.MEDIA_SCANNER_URL && env.MEDIA_SCANNER_TOKEN) ||
+              ["image/jpeg", "image/png", "image/webp"].includes(input.mime),
             503,
-            "Media scanning is not configured",
+            "Only JPEG, PNG or WebP pictures can be shared right now",
           );
           requireThat(
             input.size <= cfg.upload_size_limit_mb * 1048576,

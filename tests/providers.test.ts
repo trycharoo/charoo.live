@@ -401,4 +401,74 @@ describe("Worker provider adapters", () => {
       await room.command(a.actor, "attachment.download", { id: file.id }),
     ).toMatchObject({ ok: false });
   });
+  it("shares still room images without a scanner after in-app validation", async () => {
+    const f = await fixture(),
+      a = await f.guest(),
+      created = unwrap(
+        await f.app.command(a.actor, "room.create", {
+          type: "SHARED_GROUP",
+          title: "Picture group",
+        }),
+      ),
+      room = roomStub(f.env, created.id),
+      headers = {
+        Origin: f.env.WEB_ORIGIN,
+        Cookie: `charoo_session=${a.token}`,
+        "X-CSRF-Token": a.csrf,
+      };
+    expect(f.env.MEDIA_SCANNER_URL).toBeUndefined();
+    expect(
+      await room.command(a.actor, "attachment.init", {
+        name: "doc.pdf",
+        mime: "application/pdf",
+        size: 10,
+      }),
+    ).toMatchObject({ ok: false });
+    // 4x4 PNG generated with browser canvas.
+    const png = new Uint8Array(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAI0lEQVR4AYTIMQ0AAAwCwQYrNVYpdQ4rYeGTXw77Rx8TdRAAAAD//ztpTTIAAAAGSURBVAMA2psIEaykz3gAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const send = async (body: Uint8Array<ArrayBuffer>) => {
+      const file = unwrap(
+        await room.command(a.actor, "attachment.init", {
+          name: "photo.png",
+          mime: "image/png",
+          size: body.length,
+        }),
+      );
+      const put = await app.request(
+        `/api/media/${file.id}/upload`,
+        {
+          method: "PUT",
+          body,
+          headers: { ...headers, "Content-Type": "image/png" },
+        },
+        f.env,
+      );
+      expect(put.status).toBe(204);
+      const done = await app.request(
+        `/api/media/${file.id}/complete`,
+        { method: "POST", headers },
+        f.env,
+      );
+      return { file, status: done.status };
+    };
+    const fake = await send(new Uint8Array(png.length));
+    expect(fake.status).toBe(400);
+    expect(
+      await room.command(a.actor, "attachment.download", { id: fake.file.id }),
+    ).toMatchObject({ ok: false });
+    const real = await send(png);
+    expect(real.status).toBe(200);
+    const content = await app.request(
+      `/api/media/${real.file.id}/content`,
+      { headers },
+      f.env,
+    );
+    expect(content.status).toBe(200);
+    expect(new Uint8Array(await content.arrayBuffer())).toEqual(png);
+  });
 });

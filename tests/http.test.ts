@@ -534,7 +534,12 @@ describe("HTTP API", () => {
           f,
           "/media/init",
           "POST",
-          { roomId: room.id, name: "test.png", mime: "image/png", size: 10 },
+          {
+            roomId: room.id,
+            name: "test.pdf",
+            mime: "application/pdf",
+            size: 10,
+          },
           u,
         )
       ).status,

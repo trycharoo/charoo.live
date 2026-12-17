@@ -1549,12 +1549,38 @@ export function App() {
       notify(`${(e as Error).message} — tap to retry.`, true);
     }
   }
-  async function attach(file: File) {
+  // Re-encoding drops EXIF/GPS metadata, applies camera orientation and keeps photos under the 5 MB server limit.
+  async function reencodeImage(file: File) {
+    const bitmap = await createImageBitmap(file),
+      scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas
+      .getContext("2d")!
+      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((done) =>
+      canvas.toBlob(done, "image/jpeg", 0.85),
+    );
+    if (!blob) throw new Error("Could not prepare this picture.");
+    return new File(
+      [blob],
+      `${file.name.replace(/\.[^.]*$/, "") || "photo"}.jpg`,
+      {
+        type: "image/jpeg",
+      },
+    );
+  }
+  async function attach(original: File) {
     await act(async () => {
       const room = activeRef.current;
       if (!room) return;
       if (room.mutedUntil && Date.parse(room.mutedUntil) > Date.now())
         throw new Error("You cannot send attachments while muted.");
+      const file = original.type.startsWith("image/")
+        ? await reencodeImage(original)
+        : original;
       const init = await api("/media/init", "POST", {
         roomId: room.id,
         name: file.name,
@@ -3285,7 +3311,7 @@ export function App() {
                             }
                           >
                             <Download size={15} />
-                            Download scanned attachment
+                            Download attachment
                           </button>
                         )}
                       </div>
