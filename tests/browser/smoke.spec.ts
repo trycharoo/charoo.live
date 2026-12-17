@@ -345,7 +345,7 @@ test("desktop guest creates an unlisted room, sends a message, and reloads the s
       guestPage.getByRole("button", { name: "Send message", exact: true }),
     ).toBeDisabled();
     await expect(
-      guestPage.getByLabel("Attach a file", { exact: true }),
+      guestPage.getByLabel("Send a picture", { exact: true }),
     ).toBeDisabled();
     await expect(
       guestPage.getByText("You’re muted by the host.", { exact: true }),

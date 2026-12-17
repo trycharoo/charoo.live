@@ -13,6 +13,7 @@ import {
   type HttpEnv,
 } from "../../http/context";
 import { locate } from "../providers/routes";
+import { validatePicture } from "../profile-pictures/image";
 
 export const mediaSchema = z.object({
   roomId: z
@@ -209,11 +210,43 @@ export function mediaRoutes(app: Hono<HttpEnv>) {
         await r.room.command(actor(c), "attachment.scan.begin", { id: r.id }),
       );
     if (a.state === "APPROVED") return c.json({ id: a.id, state: a.state });
-    requireThat(
-      c.env.MEDIA_SCANNER_URL && c.env.MEDIA_SCANNER_TOKEN,
-      503,
-      "Media scanning is not configured",
-    );
+    if (!(c.env.MEDIA_SCANNER_URL && c.env.MEDIA_SCANNER_TOKEN)) {
+      // No scanner: approve still images after the same format checks as profile photos.
+      // shortcut: no content moderation or server-side metadata stripping (the web client re-encodes photos); add a scanner for those.
+      let bytes: Uint8Array;
+      try {
+        requireThat(
+          ["image/jpeg", "image/png", "image/webp"].includes(a.mime),
+          503,
+          "Only JPEG, PNG or WebP pictures can be shared right now",
+        );
+        const object = await c.env.MEDIA.get(a.object_key);
+        requireThat(object, 404, "Upload unavailable. Please try again.");
+        bytes = await boundedBody(object, a.size);
+        validatePicture(bytes, a.mime);
+        await c.env.MEDIA.put(a.approved_key, bytes, {
+          httpMetadata: { contentType: a.mime },
+        });
+      } catch (error) {
+        await r.room
+          .command(actor(c), "attachment.scan.abort", {
+            id: r.id,
+            attempt: a.scanAttempt,
+          })
+          .catch(() => {});
+        throw error;
+      }
+      return c.json(
+        unwrap(
+          await r.room.command(actor(c), "attachment.scan.finish", {
+            id: r.id,
+            attempt: a.scanAttempt,
+            approved: true,
+            size: bytes.length,
+          }),
+        ),
+      );
+    }
     let approved = false,
       size = a.size;
     try {

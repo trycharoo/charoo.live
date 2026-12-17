@@ -1549,12 +1549,44 @@ export function App() {
       notify(`${(e as Error).message} — tap to retry.`, true);
     }
   }
-  async function attach(file: File) {
+  // Re-encoding drops EXIF/GPS metadata, applies camera orientation and keeps photos under the 5 MB server limit.
+  async function reencodeImage(file: File) {
+    const bitmap = await createImageBitmap(file).catch(() => {
+      throw new Error(
+        "This picture format isn't supported. Choose a JPEG, PNG or WebP picture.",
+      );
+    });
+    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d")!;
+    // JPEG has no alpha; paint white so transparent areas don't turn black.
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((done) =>
+      canvas.toBlob(done, "image/jpeg", 0.85),
+    );
+    if (!blob) throw new Error("Could not prepare this picture.");
+    return new File(
+      [blob],
+      `${file.name.replace(/\.[^.]*$/, "") || "photo"}.jpg`,
+      {
+        type: "image/jpeg",
+      },
+    );
+  }
+  async function attach(original: File) {
     await act(async () => {
       const room = activeRef.current;
       if (!room) return;
       if (room.mutedUntil && Date.parse(room.mutedUntil) > Date.now())
         throw new Error("You cannot send attachments while muted.");
+      const file = original.type.startsWith("image/")
+        ? await reencodeImage(original)
+        : original;
       const init = await api("/media/init", "POST", {
         roomId: room.id,
         name: file.name,
@@ -3285,7 +3317,7 @@ export function App() {
                             }
                           >
                             <Download size={15} />
-                            Download scanned attachment
+                            Download attachment
                           </button>
                         )}
                       </div>
@@ -3428,16 +3460,16 @@ export function App() {
                       className="icon-button attachment"
                       title={
                         isMuted
-                          ? "Attachments are disabled while muted"
-                          : "Attach a file"
+                          ? "Pictures are disabled while muted"
+                          : "Send a picture"
                       }
                     >
                       <Paperclip size={20} />
                       <input
                         type="file"
-                        aria-label="Attach a file"
+                        aria-label="Send a picture"
                         disabled={isMuted}
-                        accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,audio/webm,audio/mpeg,application/pdf"
+                        accept="image/*"
                         capture="environment"
                         onChange={(e) => {
                           if (e.target.files?.[0]) attach(e.target.files[0]);
