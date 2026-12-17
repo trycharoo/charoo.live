@@ -5702,3 +5702,394 @@ dialog .legal-consent input {
     display: none;
   }
 }
+.games-panel {
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.games-panel > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.games-panel > h3 > span {
+  padding: 2px 8px;
+  border-radius: 20px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.game-levels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  overflow: hidden;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+.game-levels button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 6px;
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 150ms var(--ease-out);
+}
+.game-levels button + button {
+  border-left: 2px solid var(--text);
+}
+.game-levels button:hover {
+  background: var(--surface-raised);
+}
+.game-levels button[aria-checked="true"] {
+  font-weight: 800;
+}
+.game-levels .level-easy[aria-checked="true"] {
+  background: var(--pop-mint);
+}
+.game-levels .level-medium[aria-checked="true"] {
+  background: var(--pop-lilac);
+}
+.game-levels .level-spicy[aria-checked="true"] {
+  background: var(--pop-pink);
+}
+.game-warning {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: 4px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.game-rules {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.game-rules a {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.game-card {
+  margin-top: 16px;
+  overflow: hidden;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+.game-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+}
+.game-card-head:hover {
+  background: var(--surface-raised);
+}
+.game-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+  background: var(--pop-lilac);
+  color: var(--pop-ink);
+}
+.game-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.game-title strong {
+  font-size: 13px;
+}
+.game-title small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.game-card .chevron {
+  flex-shrink: 0;
+  transition: rotate 200ms var(--ease-out);
+}
+.game-card.open .chevron {
+  rotate: 180deg;
+}
+.game-card.open .game-card-head {
+  border-bottom: 2px solid var(--text);
+}
+.game-play {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 22px 12px 14px;
+}
+.game-empty,
+.game-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.game-empty {
+  padding: 14px 12px;
+}
+.name-wheel-frame {
+  position: relative;
+  width: min(210px, 100%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  /* On the frame so the shadow stays put while the wheel turns. */
+  box-shadow: 4px 4px 0 var(--shadow-ink);
+}
+.name-wheel-pointer {
+  position: absolute;
+  z-index: 2;
+  top: -14px;
+  left: 50%;
+  translate: -50% 0;
+  border: 11px solid transparent;
+  border-top: 18px solid var(--text);
+  border-bottom: 0;
+}
+.name-wheel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  transition: transform 3.5s cubic-bezier(0.15, 0.85, 0.25, 1);
+}
+.name-wheel-divider {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 50%;
+  background: var(--text);
+  transform-origin: 50% 100%;
+}
+.name-wheel span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  width: 50%;
+  height: 0;
+  padding-right: 12px;
+  transform-origin: 0 0;
+  color: var(--pop-ink);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.name-wheel-hub {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  translate: -50% -50%;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+}
+.game-spin {
+  width: 100%;
+  margin-top: 4px;
+}
+.game-turn {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+.game-turn p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+}
+.game-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+  color: var(--pop-ink);
+  font-size: 13px;
+  font-weight: 800;
+  transition:
+    translate 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out);
+}
+.game-choice.truth {
+  background: var(--pop-lilac);
+}
+.game-choice.dare {
+  background: var(--pop-pink);
+}
+.game-choice[aria-pressed="false"] {
+  opacity: 0.75;
+}
+.game-choice[aria-pressed="true"] {
+  translate: 2px 2px;
+  box-shadow: 1px 1px 0 var(--shadow-ink);
+}
+.game-draft {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+}
+.game-draft.truth {
+  background: color-mix(in srgb, var(--pop-lilac) 45%, var(--panel));
+}
+.game-draft.dare {
+  background: color-mix(in srgb, var(--pop-pink) 45%, var(--panel));
+}
+.game-draft label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.game-draft textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--input);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.game-draft-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.game-draft-actions .button {
+  gap: 6px;
+  padding: 8px 11px;
+  white-space: nowrap;
+}
+.game-choice:not(:disabled):active {
+  translate: 2px 2px;
+  box-shadow: 1px 1px 0 var(--shadow-ink);
+}
+.game-dare-cards .game-icon {
+  background: var(--pop-pink);
+}
+.dare-card {
+  position: relative;
+  width: min(230px, 100%);
+  margin: 4px 0 0;
+  padding: 14px 16px 30px;
+  border: 2px solid var(--text);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 5px 5px 0 var(--shadow-ink);
+  rotate: -2deg;
+  animation: dare-card-deal 420ms var(--ease-out);
+}
+.dare-card.level-easy {
+  --card-tint: var(--pop-mint);
+}
+.dare-card.level-medium {
+  --card-tint: var(--pop-lilac);
+}
+.dare-card.level-spicy {
+  --card-tint: var(--pop-pink);
+}
+.dare-card figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin: -14px -16px 12px;
+  padding: 7px 12px;
+  border-bottom: 2px solid var(--text);
+  border-radius: 8px 8px 0 0;
+  background: var(--card-tint);
+  color: var(--pop-ink);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.dare-card-for {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.dare-card blockquote {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.game-modes {
+  width: 100%;
+  grid-template-columns: 1fr 1fr;
+}
+.game-modes button[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.dare-card-consent {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: italic;
+}
+.dare-card-mark {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  color: var(--muted);
+}
+@keyframes dare-card-deal {
+  from {
+    opacity: 0;
+    rotate: 8deg;
+    translate: 0 16px;
+    scale: 0.92;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .name-wheel,
+  .game-card .chevron,
+  .dare-card {
+    transition: none;
+    animation: none;
+  }
+}

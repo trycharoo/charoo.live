@@ -57,7 +57,7 @@ export const matchSchema = z.object({
   maxKm: z.number().int().min(5).max(20000).nullable().default(null),
 });
 // Bump when /terms.html or /privacy.html change materially; recorded with each consent.
-export const LEGAL_VERSION = "2026-12-15";
+export const LEGAL_VERSION = "2026-12-16";
 // Sign-up must confirm 18+ and accept the Terms and Privacy Notice (Data Privacy Act of 2012).
 const consentSchema = z.object({
   adultConsent: z.literal(true),
