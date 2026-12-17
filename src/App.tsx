@@ -1551,14 +1551,20 @@ export function App() {
   }
   // Re-encoding drops EXIF/GPS metadata, applies camera orientation and keeps photos under the 5 MB server limit.
   async function reencodeImage(file: File) {
-    const bitmap = await createImageBitmap(file),
-      scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)),
+    const bitmap = await createImageBitmap(file).catch(() => {
+      throw new Error(
+        "This picture format isn't supported. Choose a JPEG, PNG or WebP picture.",
+      );
+    });
+    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)),
       canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
-    canvas
-      .getContext("2d")!
-      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext("2d")!;
+    // JPEG has no alpha; paint white so transparent areas don't turn black.
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
     const blob = await new Promise<Blob | null>((done) =>
       canvas.toBlob(done, "image/jpeg", 0.85),
