@@ -3454,16 +3454,16 @@ export function App() {
                       className="icon-button attachment"
                       title={
                         isMuted
-                          ? "Attachments are disabled while muted"
-                          : "Attach a file"
+                          ? "Pictures are disabled while muted"
+                          : "Send a picture"
                       }
                     >
                       <Paperclip size={20} />
                       <input
                         type="file"
-                        aria-label="Attach a file"
+                        aria-label="Send a picture"
                         disabled={isMuted}
-                        accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,audio/webm,audio/mpeg,application/pdf"
+                        accept="image/*"
                         capture="environment"
                         onChange={(e) => {
                           if (e.target.files?.[0]) attach(e.target.files[0]);
