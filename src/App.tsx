@@ -68,6 +68,7 @@ import {
   type Profile,
 } from "@charoo/contracts";
 import { api, setCsrf, getCsrf, randomUUID, isTransientError } from "./api";
+import { mergeLatest, prependOlder, type MessagePage } from "./message-pages";
 // Shown in random order while a quick chat is searching or connecting.
 const MATCH_PHRASES = [
   "Connecting…",
@@ -504,7 +505,16 @@ export function App() {
     refreshRetry = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
     connectingRun = useRef(0),
     readMarked = useRef(new Map<string, string>()),
-    opening = useRef<{ id: string; promise: Promise<void> } | null>(null);
+    opening = useRef<{
+      id: string;
+      intent: number;
+      promise: Promise<void>;
+    } | null>(null),
+    // Bumped on every room open and every exit from a room; a response whose
+    // intent is no longer current belongs to an abandoned navigation.
+    roomIntent = useRef(0),
+    // Mirrors the shown page synchronously so back-to-back updates compose.
+    shownPage = useRef<MessagePage>({ messages: [], next: null });
   activeRef.current = active;
   userRef.current = user;
   statusRef.current = status;
@@ -575,12 +585,22 @@ export function App() {
   }
   // Concurrent callers (search poll, "matched" event, Next) share one load.
   function openRoom(id: string): Promise<void> {
-    if (opening.current?.id === id) return opening.current.promise;
-    const promise = loadRoom(id).finally(() => {
+    if (
+      opening.current?.id === id &&
+      opening.current.intent === roomIntent.current
+    )
+      return opening.current.promise;
+    const intent = ++roomIntent.current;
+    const promise = loadRoom(id, intent).finally(() => {
       if (opening.current?.promise === promise) opening.current = null;
     });
-    opening.current = { id, promise };
+    opening.current = { id, intent, promise };
     return promise;
+  }
+  function showPage(page: MessagePage) {
+    shownPage.current = page;
+    setMessages(page.messages);
+    setMessageNext(page.next);
   }
   // A match was found: show "Connecting" immediately while the room loads.
   // A failed load must not strand the match silently (the search poll's
@@ -612,17 +632,23 @@ export function App() {
     }
     if (connectingRun.current === run) setConnecting(false);
   }
-  async function loadRoom(id: string) {
+  async function loadRoom(id: string, intent: number) {
     setMobileNav(false);
-    const [room, result] = await Promise.all([
-      api(`/rooms/${id}`),
-      api(`/rooms/${id}/messages`),
-    ]);
+    let room, result;
+    try {
+      [room, result] = await Promise.all([
+        api(`/rooms/${id}`),
+        api(`/rooms/${id}/messages`),
+      ]);
+    } catch (e) {
+      if (roomIntent.current !== intent) return;
+      throw e;
+    }
     reconcilePending(id, result.messages);
+    if (roomIntent.current !== intent) return;
     setActive(room);
     activeRef.current = room;
-    setMessages(result.messages);
-    setMessageNext(result.next);
+    showPage({ messages: result.messages, next: result.next });
     queueStartedAt.current = null;
     setQueue(false);
     setDraft("");
@@ -682,8 +708,7 @@ export function App() {
       ]);
       reconcilePending(roomId, data.messages);
       if (activeRef.current?.id !== roomId) return;
-      setMessages(data.messages);
-      setMessageNext(data.next);
+      showPage(mergeLatest(shownPage.current, data));
       setActive(meta);
       await markRead(roomId, data.messages);
       const retry = refreshRetry.current.get(roomId);
@@ -709,6 +734,7 @@ export function App() {
       }
       setActive(null);
       activeRef.current = null;
+      roomIntent.current++;
       if (/removed from this room/i.test(message)) {
         setKicked({
           title: room.title || "This room",
@@ -965,10 +991,7 @@ export function App() {
       await loadSocial();
       await joinShared();
     });
-    const t = setInterval(
-      () => heartbeat().catch(() => setConnected(false)),
-      25000,
-    );
+    const t = setInterval(() => heartbeat().catch(() => {}), 25000);
     return () => clearInterval(t);
   }, [user?.id, loading, joinProfilePending]);
   useEffect(() => {
@@ -978,7 +1001,7 @@ export function App() {
     const resume = () => {
       if (document.visibilityState !== "visible") return;
       ws.current?.resume();
-      heartbeat().catch(() => setConnected(false));
+      heartbeat().catch(() => {});
       if (activeRef.current?.type !== "STRANGER") void refreshChat();
     };
     // Closing or navigating away: tell the room right away so a quick-chat
@@ -1110,6 +1133,7 @@ export function App() {
       if (activeRef.current?.id === event.roomId) {
         setActive(null);
         activeRef.current = null;
+        roomIntent.current++;
       }
       setKicked({
         title: event.payload?.title || "This room",
@@ -1181,6 +1205,7 @@ export function App() {
     ) {
       setActive(null);
       activeRef.current = null;
+      roomIntent.current++;
       notify("This room has closed.");
       background(loadSocial);
     }
@@ -1651,6 +1676,7 @@ export function App() {
             }),
           );
         activeRef.current = null;
+        roomIntent.current++;
         setActive(null);
         setMobileNav(false);
         // A stale list entry (peer already pressed Next) falls back to the
@@ -1665,6 +1691,7 @@ export function App() {
       );
     setActive(null);
     activeRef.current = null;
+    roomIntent.current++;
     setMobileNav(false);
   };
   const startSharedRoom = () => {
@@ -1810,6 +1837,7 @@ export function App() {
         } catch {}
       setActive(null);
       activeRef.current = null;
+      roomIntent.current++;
       setMobileNav(false);
       await loadSocial();
       await heartbeat();
@@ -3202,6 +3230,7 @@ export function App() {
                         await api(`/rooms/${active.id}/leave`, "POST", {});
                         setActive(null);
                         activeRef.current = null;
+                        roomIntent.current++;
                         setMobileNav(false);
                         await loadSocial();
                       })
@@ -3252,11 +3281,13 @@ export function App() {
                       className="text-button"
                       onClick={() =>
                         act(async () => {
+                          const intent = roomIntent.current;
                           const r = await api(
                             `/rooms/${active.id}/messages?before=${encodeURIComponent(messageNext)}`,
                           );
-                          setMessages((prev) => [...r.messages, ...prev]);
-                          setMessageNext(r.next);
+                          // The user may have left or switched rooms meanwhile.
+                          if (roomIntent.current !== intent) return;
+                          showPage(prependOlder(shownPage.current, r));
                         })
                       }
                     >
