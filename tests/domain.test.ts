@@ -13,7 +13,8 @@ describe("Durable authorities and coordination", () => {
     const email = unwrap(
       await f.app.command(a.actor, "email", {
         email: "invite@example.com",
-        adultConsent: true, privacyConsent: true,
+        adultConsent: true,
+        privacyConsent: true,
         roomToken: invitation,
       }),
     );
@@ -42,7 +43,8 @@ describe("Durable authorities and coordination", () => {
       a = await f.guest();
     const email = unwrap(
       await f.app.command(a.actor, "email", {
-        adultConsent: true, privacyConsent: true,
+        adultConsent: true,
+        privacyConsent: true,
         email: "a@example.com",
       }),
     );
@@ -207,10 +209,14 @@ describe("Durable authorities and coordination", () => {
       ),
       room = roomStub(f.env, created.id),
       tokenHash = await hash(new URL(created.shareUrl).hash.slice(6));
-    const joinResult = unwrap(await room.command(b.actor, "join", { tokenHash }));
+    const joinResult = unwrap(
+      await room.command(b.actor, "join", { tokenHash }),
+    );
     expect(joinResult.pending).toBe(true);
     // Requester sees pending, host sees the queue.
-    expect(unwrap(await room.command(b.actor, "join_status", {}))).toMatchObject({
+    expect(
+      unwrap(await room.command(b.actor, "join_status", {})),
+    ).toMatchObject({
       status: "PENDING",
     });
     const queue = unwrap(await room.command(a.actor, "join_requests", {}));
@@ -282,7 +288,9 @@ describe("Durable authorities and coordination", () => {
         reason: "Spamming the room",
       }),
     );
-    expect(unwrap(await room.command(b.actor, "join_status", {}))).toMatchObject({
+    expect(
+      unwrap(await room.command(b.actor, "join_status", {})),
+    ).toMatchObject({
       status: "REMOVED",
     });
     expect(await room.command(b.actor, "messages")).toMatchObject({
@@ -350,9 +358,9 @@ describe("Durable authorities and coordination", () => {
       }),
     );
     expect(
-      unwrap(await room.command(c.actor, "snapshot", {} as any)).participants.map(
-        (p: any) => p.id,
-      ),
+      unwrap(
+        await room.command(c.actor, "snapshot", {} as any),
+      ).participants.map((p: any) => p.id),
     ).toContain(c.actor.userId);
   });
   it("serializes available-room limits", async () => {
@@ -733,9 +741,7 @@ describe("Durable authorities and coordination", () => {
         targetId: c.actor.userId,
       }),
     );
-    unwrap(
-      await f.app.command(c.actor, "block", { targetId: d.actor.userId }),
-    );
+    unwrap(await f.app.command(c.actor, "block", { targetId: d.actor.userId }));
     const row = await f.db
       .prepare("SELECT state FROM social_requests WHERE id=?")
       .bind(pending.id)

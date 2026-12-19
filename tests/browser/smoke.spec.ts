@@ -29,7 +29,8 @@ test("Google sign-in preserves the room invitation when the user cancels", async
     "Google sign-in was cancelled",
   );
   expect(started).toEqual({
-    adultConsent: true, privacyConsent: true,
+    adultConsent: true,
+    privacyConsent: true,
     roomToken,
     createRoom: false,
   });
