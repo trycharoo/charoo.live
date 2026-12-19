@@ -2005,6 +2005,9 @@ dialog .checkbox input {
   padding-top: 16px;
   margin-top: 20px;
 }
+.optional-settings + .avatar-choice {
+  margin-top: 14px;
+}
 .optional-settings summary {
   cursor: pointer;
   color: var(--accent-text);

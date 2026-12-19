@@ -90,6 +90,8 @@ export const roomSchema = z.object({
   verifiedOnly: z.boolean().default(false),
   noTimeLimit: z.boolean().default(false),
   durationHours: z.number().int().min(1).max(24).optional(),
+  // How the creator appears in their own room, like "Join as" for members.
+  persona: roomPersonaSchema.optional(),
 });
 export const messageSchema = z.object({
   clientMessageId: z

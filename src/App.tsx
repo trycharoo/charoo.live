@@ -1449,6 +1449,7 @@ export function App() {
         durationHours: noTimeLimit
           ? undefined
           : Number(field(form, "duration") || 12),
+        persona: personaFromForm(form, avatarDraft),
       });
       setShareUrl(r.shareUrl || "");
       setInviteCopyMessage("");
@@ -1876,7 +1877,8 @@ export function App() {
       ? userRef.current!.profile.quickChatAvatar!
       : "photo";
   useEffect(() => {
-    if (modal === "joinProfile") setAvatarDraft(defaultAvatar());
+    if (modal === "joinProfile" || modal === "shared" || modal === "public")
+      setAvatarDraft(defaultAvatar());
   }, [modal]);
   const openJoinAs = (roomId: string) => {
     setAvatarDraft(defaultAvatar());
@@ -4611,6 +4613,16 @@ export function App() {
                   </label>
                 )}
               </details>
+              {/* The host chooses how they appear, like everyone who joins. */}
+              {user && (
+                <JoinAsFields
+                  user={user}
+                  avatar={avatarDraft}
+                  onAvatar={setAvatarDraft}
+                  photoVersion={photoVersion}
+                  disabled={busy}
+                />
+              )}
               <button className="button" disabled={busy}>
                 {modal === "public" ? "Publish room" : "Create & get a link"}{" "}
                 <ArrowUpRight size={17} />

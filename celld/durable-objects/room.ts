@@ -350,11 +350,18 @@ export class Room extends DurableObject<Env> {
     record: RoomRecord,
     members: string[],
     invite: { hash: string; ciphertext: string } | null,
+    personas: Record<string, RoomPersona> = {},
   ) {
     this.ctx.storage.transactionSync(() => {
       if (!this.rows("SELECT 1 FROM charoo_meta").length) {
         this.save({ ...record, ...(invite ? { invite } : {}) } as RoomRecord);
         members.forEach((id) => this.add(id));
+        for (const [id, persona] of Object.entries(personas))
+          this.ctx.storage.sql.exec(
+            "INSERT INTO charoo_personas(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data",
+            id,
+            JSON.stringify(roomPersonaSchema.parse(persona)),
+          );
         this.outbox("projection", {});
         this.event("room.changed");
       }
