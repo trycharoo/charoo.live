@@ -13,6 +13,7 @@ import {
   requestSchema,
   settingsSchema,
   LEGAL_VERSION,
+  type RoomPersona,
 } from "@charoo/contracts";
 import {
   all,
@@ -481,7 +482,14 @@ export class AppCoordinator extends DurableObject<Env> {
                   ),
                 }
               : null;
-            await this.create(record, [u.id], invite, operationId);
+            await this.create(
+              record,
+              [u.id],
+              invite,
+              operationId,
+              undefined,
+              b.persona ? { [u.id]: b.persona } : undefined,
+            );
             return {
               id,
               shareUrl: link ? `${env.WEB_ORIGIN}/#room=${link}` : null,
@@ -927,6 +935,7 @@ export class AppCoordinator extends DurableObject<Env> {
     invite: any,
     operationId = `room:${record.id}`,
     completion?: any,
+    personas?: Record<string, RoomPersona>,
   ) {
     const old = await first(
       this.env,
@@ -935,7 +944,7 @@ export class AppCoordinator extends DurableObject<Env> {
     );
     const payload = old
       ? JSON.parse(old.payload)
-      : { record, members, invite, completion };
+      : { record, members, invite, completion, personas };
     if (!old)
       await this.env.DB.batch([
         stmt(
@@ -1075,6 +1084,7 @@ export class AppCoordinator extends DurableObject<Env> {
           b.record,
           b.members,
           b.invite,
+          b.personas,
         );
         const writes = [
           stmt(env, "UPDATE operations SET state='DONE' WHERE id=?", [id]),
@@ -1195,7 +1205,7 @@ export class AppCoordinator extends DurableObject<Env> {
       ]);
       const expired = await all(
         env,
-        "SELECT u.id FROM users u WHERE verified=0 AND guest_expires_at<=? AND NOT EXISTS(SELECT 1 FROM profile_pictures p WHERE p.owner_id=u.id) AND NOT EXISTS(SELECT 1 FROM room_index r WHERE r.creator_id=u.id) AND NOT EXISTS(SELECT 1 FROM membership_index p WHERE p.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM operations o,json_each(o.payload,'$.members') m WHERE o.state='PENDING' AND m.value=u.id) LIMIT 50",
+        "SELECT u.id FROM users u WHERE verified=0 AND guest_expires_at<=? AND NOT EXISTS(SELECT 1 FROM profile_pictures p WHERE p.owner_id=u.id) AND NOT EXISTS(SELECT 1 FROM room_index r WHERE r.creator_id=u.id AND json_extract(r.data,'$.purged') IS NULL) AND NOT EXISTS(SELECT 1 FROM membership_index p WHERE p.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM operations o,json_each(o.payload,'$.members') m WHERE o.state='PENDING' AND m.value=u.id) LIMIT 50",
         [iso()],
       );
       for (const g of expired)

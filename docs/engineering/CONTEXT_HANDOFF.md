@@ -100,7 +100,7 @@ Sanitized summary for the latest Cloudflare staging milestone. Root [SRS.md](../
 - PASS: `pnpm run check:deploy` — production Vite build + `wrangler deploy --dry-run` showing only `NODE_ENV` and `WEB_ORIGIN` in `vars`.
 - PASS (earlier in session after `vite.config.ts` / `dev.ts` cleanup): `LIVEKIT_URL=wss://livekit.example pnpm build` (`dist/_headers` CSP preserved `LIVEKIT_URL`), and `celld/scripts/dev.ts` smoke (missing `.dev.vars` error + combined `wrangler dev`/Vite startup and `SIGINT` exit `0`).
 - NOT RUN locally: `pnpm test:native` and `pnpm test:browser` (Chromium is not installed in this container; left for CI in `.github/workflows/check.yml`), and no remote Cloudflare deployment, preview resource provisioning, or remote D1 mutation was performed.
-- Existing open product/access findings `IMP-01`–`IMP-08` remain open. `GAP-01` was resolved on 2026-12-13 by free, consent-based reconnect (PD-02; domain tests only, not verified in workerd or the browser).
+- `IMP-01`–`IMP-08` resolved 2026-12-19 with regression tests: approval rechecks blocks, join-status `NONE` hides the title, LiveKit DeleteRoom uses `roomCreate`, purged projections drop `creator_id` (cleanup ignores legacy tombstones, no migration), and the UI guards room opens/pagination by navigation intent, merges refreshes into loaded history (`src/message-pages.ts`), and keeps presence failures out of transport state. Room hosts now choose their "Join as" persona at creation. Verified: `pnpm check`, `format:check`, full Playwright suite against `wrangler dev`. Gaps: no dedicated browser race tests for IMP-05/06/08; no live LiveKit account. `GAP-01` was resolved on 2026-12-13 by free, consent-based reconnect (PD-02).
 
 ## Next action
 

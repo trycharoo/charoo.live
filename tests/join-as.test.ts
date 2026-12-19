@@ -68,6 +68,68 @@ describe("Group room Join as", () => {
     });
     expect(photo.ok).toBe(false);
   });
+  it("lets the host choose how they appear when creating the room", async () => {
+    const f = await fixture(),
+      host = await f.guest();
+    const persona = { avatar: "noodle-owl", age: 41, region: "Cebu" };
+    const created: any = await (
+      await post(
+        f,
+        "/rooms",
+        { type: "SHARED_GROUP", title: "Host persona", persona },
+        host,
+      )
+    ).json();
+    const snap = unwrap(
+      await roomStub(f.env, created.id).command(host.actor, "snapshot"),
+    );
+    expect(
+      snap.participants.find((p: any) => p.id === host.actor.userId),
+    ).toMatchObject({
+      asl: { age: 41, gender: "", region: "Cebu" },
+      picture: { preset: "noodle-owl" },
+    });
+    const bad = await post(
+      f,
+      "/rooms",
+      {
+        type: "SHARED_GROUP",
+        title: "Host persona",
+        persona: { ...persona, avatar: "not-an-avatar" },
+      },
+      host,
+    );
+    expect(bad.status).toBe(400);
+  });
+  it("shows a Discover joiner as the avatar they chose", async () => {
+    const f = await fixture(),
+      host = await f.guest(true),
+      joiner = await f.guest(true);
+    const created: any = await (
+      await post(
+        f,
+        "/rooms",
+        { type: "AVAILABLE_TONIGHT", title: "Open coffee" },
+        host,
+      )
+    ).json();
+    const joined = await post(
+      f,
+      `/rooms/${created.id}/join`,
+      { persona: { avatar: "toast-frog", age: null, region: "Davao" } },
+      joiner,
+    );
+    expect(joined.status).toBe(200);
+    const snap = unwrap(
+      await roomStub(f.env, created.id).command(host.actor, "snapshot"),
+    );
+    expect(
+      snap.participants.find((p: any) => p.id === joiner.actor.userId),
+    ).toMatchObject({
+      asl: { age: null, gender: "", region: "Davao" },
+      picture: { preset: "toast-frog" },
+    });
+  });
   it("rejects an invalid persona", async () => {
     const f = await fixture(),
       host = await f.guest(),

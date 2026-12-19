@@ -53,7 +53,8 @@ export default {
         const input: any = await request.json(),
           value = unwrap(
             await coordinator(env).command(null, "guest", {
-              adultConsent: true, privacyConsent: true,
+              adultConsent: true,
+              privacyConsent: true,
             }),
           );
         if (input.verified)

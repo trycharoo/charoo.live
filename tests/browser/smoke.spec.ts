@@ -29,7 +29,8 @@ test("Google sign-in preserves the room invitation when the user cancels", async
     "Google sign-in was cancelled",
   );
   expect(started).toEqual({
-    adultConsent: true, privacyConsent: true,
+    adultConsent: true,
+    privacyConsent: true,
     roomToken,
     createRoom: false,
   });
@@ -547,4 +548,100 @@ test("mobile navigation, dialog and layout fit the viewport", async ({
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+});
+
+test("host and joiner each pick how they appear in a room, and profile edits survive a reload", async ({
+  page,
+  browser,
+}) => {
+  test.slow();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a room", exact: true }).click();
+  await page.getByLabel("Nickname", { exact: true }).fill("Owl host");
+  await page.getByRole("checkbox", { name: /18 years/ }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/ }).check();
+  await page.getByRole("button", { name: "Continue as guest" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Create your room" }),
+  ).toBeVisible();
+  await page.getByLabel("Room title").fill("Persona check room");
+  // Creating a room asks how the host appears, like joining one does.
+  await page
+    .getByRole("radio", { name: "Noodle Owl", exact: true })
+    .check({ force: true });
+  await page.getByLabel("Location (optional)", { exact: true }).fill("Cebu");
+  await page.getByRole("button", { name: "Create & get a link" }).click();
+  const inviteUrl = await page
+    .getByRole("textbox", { name: "Secure room link" })
+    .inputValue();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  const host = page.getByRole("article", { name: /Member Owl host/ });
+  await expect(host.getByRole("img", { name: "Noodle Owl" })).toBeVisible();
+  await expect(host).toContainText("Cebu");
+
+  // A joiner from the invite link must choose too before the request is sent.
+  const joinerContext = await browser.newContext();
+  try {
+    const joiner = await joinerContext.newPage();
+    await joiner.goto(inviteUrl);
+    await joiner.getByLabel("Nickname", { exact: true }).fill("Cat joiner");
+    await joiner.getByRole("checkbox", { name: /18 years/ }).check();
+    await joiner.getByRole("checkbox", { name: /Terms of Use/ }).check();
+    await joiner.getByRole("button", { name: "Continue as guest" }).click();
+    const joinAs = joiner.getByRole("group", { name: "Join as" });
+    await expect(joinAs).toBeVisible();
+    await expect(joiner.getByText(/Request to join.*is pending/)).toHaveCount(
+      0,
+    );
+    await joinAs
+      .getByRole("radio", { name: "Banana Cat", exact: true })
+      .check({ force: true });
+    await joiner
+      .getByLabel("Location (optional)", { exact: true })
+      .fill("Iloilo");
+    await joiner
+      .getByRole("button", { name: "Join room", exact: true })
+      .click();
+    await expect(joiner.getByText(/Request to join.*is pending/)).toBeVisible();
+    await page.getByRole("button", { name: "Accept", exact: true }).click();
+    const seenByHost = page.getByRole("article", { name: /Member Cat joiner/ });
+    await expect(
+      seenByHost.getByRole("img", { name: "Banana Cat" }),
+    ).toBeVisible();
+    await expect(seenByHost).toContainText("Iloilo");
+    // The joiner sees both choices from inside the room.
+    await expect(
+      joiner
+        .getByRole("article", { name: /Member Cat joiner/ })
+        .getByRole("img", { name: "Banana Cat" }),
+    ).toBeVisible();
+    await expect(
+      joiner
+        .getByRole("article", { name: /Member Owl host/ })
+        .getByRole("img", { name: "Noodle Owl" }),
+    ).toBeVisible();
+  } finally {
+    await joinerContext.close();
+  }
+  await page.getByRole("button", { name: "Back to menu", exact: true }).click();
+
+  const menu = page.getByRole("button", { name: "Toggle menu", exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name: "Your profile", exact: true })
+    .click();
+  const bio = "Saved against the real backend.";
+  await page.getByRole("textbox", { name: "Bio", exact: true }).fill(bio);
+  await page.getByRole("button", { name: "Save profile", exact: true }).click();
+  await expect(page.getByText("Profile saved.", { exact: true })).toBeVisible();
+  await page.reload();
+  if (await menu.isVisible()) await menu.click();
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name: "Your profile", exact: true })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Bio", exact: true }),
+  ).toHaveValue(bio);
 });

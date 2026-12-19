@@ -1428,24 +1428,27 @@ dialog label {
 }
 .mute-notice {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 13px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
   margin-bottom: 12px;
-  border: 1px solid var(--warning-line);
-  border-radius: 10px;
-  background: var(--warning-bg);
-  color: var(--warning);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.mute-notice > svg {
-  flex-shrink: 0;
-  margin-top: 2px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
 }
 .mute-notice strong,
 .mute-notice span {
   display: block;
+}
+.mute-notice strong {
+  font-size: 14px;
+}
+.mute-notice span {
+  color: var(--muted);
 }
 .attachment {
   position: relative;
@@ -1789,27 +1792,47 @@ dialog label {
 .danger.small {
   padding: 7px;
 }
+/* Status notes (pending join, mute, partner away) share the toast's card:
+   ink border, hard shadow and an icon tile naming the kind of state. */
 .pending-banner {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 14px;
   margin: 18px 28px 0;
-  padding: 16px 18px;
-  border: 1px solid var(--accent-line);
-  border-radius: 14px;
-  background: var(--accent-soft);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
+  padding: 14px 16px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--shadow-ink);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
 }
 .pending-banner.rejected {
-  border-color: var(--danger-line);
-  background: var(--danger-bg);
+  border-color: var(--danger);
+  box-shadow: 4px 4px 0 var(--danger);
 }
-.pending-banner > svg {
+.pending-banner > svg,
+.mute-notice > svg,
+.call-invite > svg {
+  box-sizing: content-box;
   flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--accent-text);
+  padding: 7px;
+  border: 2px dashed var(--text);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.pending-banner.rejected > svg {
+  border-style: solid;
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.mute-notice > svg {
+  border-style: solid;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 .pending-banner > div {
   flex: 1;
@@ -1817,8 +1840,11 @@ dialog label {
 }
 .pending-banner strong {
   display: block;
-  font-size: 13px;
-  margin-bottom: 4px;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+.pending-banner.rejected strong {
+  color: var(--danger);
 }
 .pending-banner span {
   color: var(--muted);
@@ -1979,6 +2005,9 @@ dialog .checkbox input {
   padding-top: 16px;
   margin-top: 20px;
 }
+.optional-settings + .avatar-choice {
+  margin-top: 14px;
+}
 .optional-settings summary {
   cursor: pointer;
   color: var(--accent-text);
@@ -2033,34 +2062,114 @@ dialog form > .button {
   background: var(--line);
   flex: 1;
 }
+/* Toast: a sticker-style note card matching buttons and panels. The icon
+   tile names the kind of message; the fuse along the bottom shows how long
+   it stays and stops while the pointer or focus is on it. */
 .toast {
   position: fixed;
   bottom: 24px;
   left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  background: var(--accent-soft-strong);
-  color: var(--muted);
-  border: 1px solid var(--accent-line);
-  padding: 14px 18px;
-  border-radius: 12px;
-  box-shadow: 0 10px 50px #0005;
-  font-size: 12px;
+  translate: -50% 0;
   z-index: 20;
-  max-width: min(680px, calc(100vw - 28px));
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: min(460px, calc(100vw - 28px));
+  padding: 14px 10px 16px 14px;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  box-shadow: 5px 5px 0 var(--shadow-ink);
+  animation: charoo-toast-in 320ms var(--ease-out);
 }
-.toast.error {
-  background: var(--danger-bg);
-  border-color: var(--danger-line);
-}
-.toast > svg {
-  flex-shrink: 0;
-}
-.toast button {
+.toast-icon {
   display: grid;
   place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.toast.wait .toast-icon {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-style: dashed;
+}
+.toast.info .toast-icon {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.toast.error {
+  border-color: var(--danger);
+  box-shadow: 5px 5px 0 var(--danger);
+}
+.toast.error .toast-icon {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.toast-text {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-text strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.toast-text span {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.toast.error .toast-text strong {
+  color: var(--danger);
+}
+.toast-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.toast-close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.toast-fuse {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--text);
+  transform-origin: left;
+  animation: charoo-toast-fuse linear forwards;
+}
+.toast.error .toast-fuse {
+  background: var(--danger);
+}
+@keyframes charoo-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) rotate(-1.5deg);
+  }
+}
+@keyframes charoo-toast-fuse {
+  to {
+    transform: scaleX(0);
+  }
 }
 .stats {
   display: grid;
@@ -2118,15 +2227,23 @@ dialog form > .button {
   position: fixed;
   bottom: 25px;
   right: 25px;
-  background: var(--accent-soft-strong);
-  border: 1px solid var(--accent-line);
   display: flex;
   align-items: center;
-  gap: 15px;
-  padding: 20px;
-  border-radius: 15px;
-  font-size: 12px;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 5px 5px 0 var(--shadow-ink);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
   z-index: 15;
+}
+.call-invite > svg {
+  border-style: solid;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .video-grid {
   display: grid;
@@ -2247,9 +2364,6 @@ dialog[open] {
 }
 dialog[open]::backdrop {
   animation: charoo-fade 180ms ease-out;
-}
-.toast {
-  animation: charoo-enter 260ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .button:not(:disabled):hover,
@@ -4114,19 +4228,6 @@ select {
 }
 .page-footer {
   border-top-color: var(--line);
-}
-.toast {
-  background: var(--text);
-  color: var(--bg);
-  border-color: var(--text);
-  border-radius: 4px;
-  border: 2px solid var(--text);
-  box-shadow: 4px 4px 0 var(--shadow-ink);
-}
-.toast.error {
-  background: var(--danger-bg);
-  color: var(--danger);
-  border-color: var(--danger-line);
 }
 dialog {
   border-color: var(--line);

@@ -350,11 +350,18 @@ export class Room extends DurableObject<Env> {
     record: RoomRecord,
     members: string[],
     invite: { hash: string; ciphertext: string } | null,
+    personas: Record<string, RoomPersona> = {},
   ) {
     this.ctx.storage.transactionSync(() => {
       if (!this.rows("SELECT 1 FROM charoo_meta").length) {
         this.save({ ...record, ...(invite ? { invite } : {}) } as RoomRecord);
         members.forEach((id) => this.add(id));
+        for (const [id, persona] of Object.entries(personas))
+          this.ctx.storage.sql.exec(
+            "INSERT INTO charoo_personas(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data",
+            id,
+            JSON.stringify(roomPersonaSchema.parse(persona)),
+          );
         this.outbox("projection", {});
         this.event("room.changed");
       }
@@ -587,7 +594,8 @@ export class Room extends DurableObject<Env> {
             reason: p.removed_reason || null,
           };
         const mine = this.myJoinRequest(u.id);
-        if (!mine) return { status: "NONE", roomId: r.id, title: r.title };
+        // Unrelated callers learn nothing about the room, not even its title.
+        if (!mine) return { status: "NONE", roomId: r.id };
         return {
           status: mine.status,
           roomId: r.id,
@@ -963,6 +971,13 @@ export class Room extends DurableObject<Env> {
           requireThat(req, 404, "Request unavailable");
           requireThat(req.status === "PENDING", 409, "Already decided");
           const accept = !!input.accept;
+          // A block made after the request was filed must still keep them out, as in join.
+          if (accept)
+            requireThat(
+              !(await blocked(env, req.user_id, u.id)),
+              403,
+              "That user can no longer join this room",
+            );
           const reason = String(input.reason || "").trim() || null;
           if (!accept)
             requireThat(
@@ -1725,7 +1740,7 @@ export class Room extends DurableObject<Env> {
     const writes = [
       stmt(
         env,
-        "INSERT INTO room_index(id,type,creator_id,state,created_at,last_activity,expires_at,purge_at,version,data) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,last_activity=excluded.last_activity,expires_at=excluded.expires_at,purge_at=excluded.purge_at,version=excluded.version,data=excluded.data WHERE excluded.version>room_index.version",
+        "INSERT INTO room_index(id,type,creator_id,state,created_at,last_activity,expires_at,purge_at,version,data) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET creator_id=excluded.creator_id,state=excluded.state,last_activity=excluded.last_activity,expires_at=excluded.expires_at,purge_at=excluded.purge_at,version=excluded.version,data=excluded.data WHERE excluded.version>room_index.version",
         [
           r.id,
           r.type,

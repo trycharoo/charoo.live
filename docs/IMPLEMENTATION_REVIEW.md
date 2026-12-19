@@ -2,11 +2,13 @@
 
 Review date: **2026-11-12 (Asia/Manila)**. Scope: the current working tree, including the existing uncommitted implementation. This is a focused source review with isolated local reproductions, not a comprehensive security certification or a production penetration test.
 
-**All findings below remain open. No application code, configuration, or tracked tests were changed to fix them.** No production requests, deployments, migrations, or real provider accounts were used during this review. Suggested directions are for later review, not instructions to implement fixes during unrelated tasks.
+**Update 2026-12-19: IMP-01–IMP-08 are resolved with regression tests (see each finding's Resolution line); IMP-09–IMP-11 and GAP-01 were resolved earlier.** The original text below is kept as the historical record. No production requests, deployments, migrations, or real provider accounts were used during this review. Suggested directions are for later review, not instructions to implement fixes during unrelated tasks.
 
 Priority: **P1** needs prompt attention, or resolution before enabling the affected integration. **P2** is a confirmed functional, privacy, or development-workflow defect to schedule. Conditional impact and verification limits are stated per finding. An implemented feature can still be incorrect in the cases below.
 
 ## IMP-01
+
+**Resolved 2026-12-19:** Approval rechecks the requester/host block (both directions) and returns 403; the host can still decline.
 
 **P1 — Pending room approval bypasses a newer block.** Requirements: FR-04, FR-07, BE-01.
 
@@ -18,6 +20,8 @@ Cause: [join approval](../celld/durable-objects/room.ts#L790) promotes the reque
 
 ## IMP-02
 
+**Resolved 2026-12-19:** `endCall` signs DeleteRoom with the `roomCreate` grant LiveKit requires; tests verify the grant.
+
 **P1, conditional on video — Provider call termination has the wrong grant.** Requirements: FR-09, BE-03, BE-06.
 
 [endCall](../celld/features/providers/livekit.ts#L36) signs its LiveKit `DeleteRoom` request with `roomAdmin` but no `roomCreate`. [LiveKit's API contract](https://docs.livekit.io/reference/other/roomservice-api/#deleteroom) requires `roomCreate`; [upstream authorization](https://github.com/livekit/livekit/blob/master/pkg/service/auth.go#L188) checks that grant.
@@ -28,6 +32,8 @@ Direction to review: use the documented management permission and test actual ma
 
 ## IMP-03
 
+**Resolved 2026-12-19:** Join-status `NONE` returns only `status` and `roomId`; applicants still see their own request state.
+
 **P2 — Join-status discloses a private room title to an unrelated user.** Requirements: FR-04, FR-07, BE-01.
 
 An authenticated outsider who knows a shared room's UUID can call [the join-status route](../celld/features/rooms/routes.ts#L156) without membership, an invitation, or a prior request. [The NONE branch](../celld/durable-objects/room.ts#L463) returns its private title.
@@ -35,6 +41,8 @@ An authenticated outsider who knows a shared room's UUID can call [the join-stat
 **Evidence:** isolated HTTP requests returned 404 for the ordinary room snapshot but 200, `NONE`, and the title for join-status. Knowledge of the UUID is a prerequisite; this does not establish enumerable IDs or message access. Direction to review: return only justified status information to authorized members or actual applicants, with a minimal response for unrelated callers.
 
 ## IMP-04
+
+**Resolved 2026-12-19:** Projection upsert updates `creator_id` (scrubbed on purge); guest cleanup ignores purged tombstones, repairing old rows.
 
 **P2 — Purged rooms keep expired guest creators stored.** Requirements: FR-10, BE-02.
 
@@ -44,6 +52,8 @@ An authenticated outsider who knows a shared room's UUID can call [the join-stat
 
 ## IMP-05
 
+**Resolved 2026-12-19:** Room opens carry a navigation intent; a response for an abandoned open is ignored.
+
 **P2 — A delayed room open overrides newer navigation.** Requirements: FR-11.
 
 [openRoom](../src/App.tsx#L368) waits for room metadata/history and then sets active state without checking whether the user selected another room in the meantime.
@@ -51,6 +61,8 @@ An authenticated outsider who knows a shared room's UUID can call [the join-stat
 **Evidence:** in a browser fixture, delay Room A's history, select Room B, then release A's response. The displayed active room changes from B back to A. Direction to review: bind each room-open result to the current navigation intent and ignore stale results, including when navigation leaves chat.
 
 ## IMP-06
+
+**Resolved 2026-12-19:** Pagination drops a response whose navigation intent is stale and ignores duplicate messages.
 
 **P2 — Delayed pagination mixes messages between rooms.** Requirements: FR-05, FR-11.
 
@@ -60,6 +72,8 @@ An authenticated outsider who knows a shared room's UUID can call [the join-stat
 
 ## IMP-07
 
+**Resolved 2026-12-19:** Refresh merges the newest page into the loaded window and keeps the older cursor when pages overlap.
+
 **P2 — Routine refresh discards loaded history pages.** Requirements: FR-05, FR-11.
 
 [refreshChat](../src/App.tsx#L393) replaces the entire displayed history and cursor with the newest page. This also runs for ordinary message/reaction updates.
@@ -67,6 +81,8 @@ An authenticated outsider who knows a shared room's UUID can call [the join-stat
 **Evidence:** load an older page, react to a current message, and observe the older messages disappear and the Earlier messages button return. Backend history is not deleted; loaded UI history is lost. Direction to review: reconcile authoritative updates without discarding the loaded pagination window or its cursor.
 
 ## IMP-08
+
+**Resolved 2026-12-19:** Presence failures no longer touch transport state; only socket open/close drive `connected` and fallback polling.
 
 **P2 — One failed presence heartbeat pins a healthy connection offline.** Requirements: AD-02, AD-03, FR-11.
 

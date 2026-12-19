@@ -438,8 +438,9 @@ test("the chat jumps to the newest message even when the history page is full", 
   await expect(
     page.locator(".messages .message:not(.pending)").last(),
   ).toContainText("The newest message");
+  // The refresh keeps the message that slid out of the newest page (IMP-07).
   await expect(page.locator(".messages .message:not(.pending)")).toHaveCount(
-    50,
+    51,
   );
   await expect.poll(distanceFromBottom).toBeLessThan(2);
 });
