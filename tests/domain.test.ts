@@ -301,6 +301,64 @@ describe("Durable authorities and coordination", () => {
       status: 403,
     });
   });
+  it.each(["host", "visitor"])(
+    "refuses to approve a pending join after the %s blocks the other",
+    async (blocker) => {
+      const f = await fixture(),
+        a = await f.guest(),
+        b = await f.guest(),
+        created = unwrap(
+          await f.app.command(a.actor, "room.create", {
+            type: "SHARED_GROUP",
+            title: "Blocked approval",
+          }),
+        ),
+        room = roomStub(f.env, created.id),
+        tokenHash = await hash(new URL(created.shareUrl).hash.slice(6));
+      const { requestId } = unwrap(
+        await room.command(b.actor, "join", { tokenHash }),
+      );
+      const [from, to] = blocker === "host" ? [a, b] : [b, a];
+      unwrap(
+        await f.app.command(from.actor, "block", { targetId: to.actor.userId }),
+      );
+      expect(
+        await room.command(a.actor, "join_respond", {
+          requestId,
+          accept: true,
+        }),
+      ).toMatchObject({ ok: false, status: 403 });
+      expect(await room.command(b.actor, "messages")).toMatchObject({
+        ok: false,
+      });
+      // The host can still decline the stale request.
+      unwrap(
+        await room.command(a.actor, "join_respond", {
+          requestId,
+          accept: false,
+        }),
+      );
+    },
+  );
+  it("tells an unrelated user nothing about a private room's join status", async () => {
+    const f = await fixture(),
+      a = await f.guest(),
+      outsider = await f.guest(),
+      created = unwrap(
+        await f.app.command(a.actor, "room.create", {
+          type: "SHARED_GROUP",
+          title: "Secret title",
+        }),
+      );
+    const status = unwrap(
+      await roomStub(f.env, created.id).command(
+        outsider.actor,
+        "join_status",
+        {},
+      ),
+    );
+    expect(status).toEqual({ status: "NONE", roomId: created.id });
+  });
   it("queues link joins for host approval, reject and cancel", async () => {
     const f = await fixture(),
       a = await f.guest(),
@@ -800,6 +858,29 @@ describe("Durable authorities and coordination", () => {
           .all()
       ).results,
     ).toHaveLength(0);
+    // The purged projection no longer names the creator, so the expired guest is deleted.
+    expect(
+      await f.db
+        .prepare("SELECT creator_id FROM room_index WHERE id=?")
+        .bind(created.id)
+        .first(),
+    ).toMatchObject({ creator_id: "" });
+    // Tombstones written before the projection fix still hold the old id.
+    await f.db
+      .prepare("UPDATE room_index SET creator_id=? WHERE id=?")
+      .bind(a.actor.userId, created.id)
+      .run();
+    await f.db
+      .prepare("UPDATE users SET guest_expires_at=? WHERE id=?")
+      .bind(iso(Date.now() - 1), a.actor.userId)
+      .run();
+    await f.app.cleanup();
+    expect(
+      await f.db
+        .prepare("SELECT id FROM users WHERE id=?")
+        .bind(a.actor.userId)
+        .first(),
+    ).toBeFalsy();
   });
   it("recovers initialization interrupted between the room and its D1 projection", async () => {
     const f = await fixture(),

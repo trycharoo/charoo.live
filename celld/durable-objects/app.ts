@@ -1195,7 +1195,7 @@ export class AppCoordinator extends DurableObject<Env> {
       ]);
       const expired = await all(
         env,
-        "SELECT u.id FROM users u WHERE verified=0 AND guest_expires_at<=? AND NOT EXISTS(SELECT 1 FROM profile_pictures p WHERE p.owner_id=u.id) AND NOT EXISTS(SELECT 1 FROM room_index r WHERE r.creator_id=u.id) AND NOT EXISTS(SELECT 1 FROM membership_index p WHERE p.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM operations o,json_each(o.payload,'$.members') m WHERE o.state='PENDING' AND m.value=u.id) LIMIT 50",
+        "SELECT u.id FROM users u WHERE verified=0 AND guest_expires_at<=? AND NOT EXISTS(SELECT 1 FROM profile_pictures p WHERE p.owner_id=u.id) AND NOT EXISTS(SELECT 1 FROM room_index r WHERE r.creator_id=u.id AND json_extract(r.data,'$.purged') IS NULL) AND NOT EXISTS(SELECT 1 FROM membership_index p WHERE p.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM operations o,json_each(o.payload,'$.members') m WHERE o.state='PENDING' AND m.value=u.id) LIMIT 50",
         [iso()],
       );
       for (const g of expired)

@@ -238,11 +238,23 @@ describe("Worker provider adapters", () => {
       state.database.prepare("SELECT count(*) AS n FROM charoo_outbox").get()!
         .n,
     ).toBeGreaterThan(0);
+    const grants: unknown[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response("{}", { status: 404 })),
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const jwt = String(
+          (init?.headers as Record<string, string>).Authorization,
+        ).slice(7);
+        grants.push(
+          (await jwtVerify(jwt, bytes(f.env.LIVEKIT_API_SECRET!))).payload
+            .video,
+        );
+        return new Response("{}", { status: 404 });
+      }),
     );
     await room.deliver(outbox.id as string);
+    // LiveKit's DeleteRoom requires the roomCreate management grant.
+    expect(grants[0]).toMatchObject({ roomCreate: true });
     await room.deliver(outbox.id as string);
     expect(
       state.database.prepare("SELECT count(*) AS n FROM charoo_outbox").get()!

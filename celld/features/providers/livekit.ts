@@ -34,7 +34,8 @@ export async function endCall(env: Env, id: string) {
     "LiveKit configuration required",
   );
   const jwt = await new SignJWT({
-    video: { roomAdmin: true, room: `call-${id}` },
+    // LiveKit DeleteRoom authorizes on roomCreate, not roomAdmin.
+    video: { roomCreate: true },
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer(env.LIVEKIT_API_KEY)
