@@ -11,6 +11,7 @@ import {
   QuickChatKeepChatting,
 } from "./QuickChatDisclosure";
 import { useTheme } from "./useTheme";
+import { Toast, type ToastMessage, type ToastTone } from "./Toast";
 import {
   useEffect,
   useLayoutEffect,
@@ -44,6 +45,7 @@ import {
   Video,
   Flag,
   Clock,
+  CircleAlert,
   Bell,
   MapPin,
   ChevronDown,
@@ -405,8 +407,7 @@ export function App() {
     [joinProfilePending, setJoinProfilePending] = useState(() =>
       Boolean(new URLSearchParams(location.hash.slice(1)).get("room")),
     ),
-    [toast, setToast] = useState(""),
-    [error, setError] = useState(false),
+    [toast, setToast] = useState<ToastMessage | null>(null),
     [search, setSearch] = useState(""),
     [category, setCategory] = useState(""),
     [requests, setRequests] = useState<any[]>([]),
@@ -518,16 +519,14 @@ export function App() {
   activeRef.current = active;
   userRef.current = user;
   statusRef.current = status;
-  const notify = (text: string, isError = false) => {
-    setToast(text);
-    setError(isError);
-  };
+  const notify = (text: string, tone: ToastTone = "done") =>
+    setToast((t) => ({ id: (t?.id ?? 0) + 1, text, tone }));
   const act = async (fn: () => Promise<any>) => {
     setBusy(true);
     try {
       return await fn();
     } catch (e) {
-      notify((e as Error).message, true);
+      notify((e as Error).message, "error");
       return null;
     } finally {
       setBusy(false);
@@ -537,7 +536,7 @@ export function App() {
     try {
       await fn();
     } catch (e) {
-      notify((e as Error).message, true);
+      notify((e as Error).message, "error");
     }
   };
   async function me() {
@@ -621,7 +620,7 @@ export function App() {
         if (connectingRun.current !== run) return;
         if (activeRef.current?.id === id) break;
         if (!isTransientError(e) || attempt >= 2) {
-          notify((e as Error).message, true);
+          notify((e as Error).message, "error");
           break;
         }
         await new Promise((resolve) =>
@@ -742,7 +741,7 @@ export function App() {
             message.replace(/^.*?removed from this room:?\s*/i, "") || message,
         });
       } else {
-        notify(message, true);
+        notify(message, "error");
       }
     }
   }
@@ -805,7 +804,7 @@ export function App() {
             title: result.title || "This room",
             requestId: result.requestId,
           });
-          notify("Request sent. The host will review it shortly.");
+          notify("Request sent. The host will review it shortly.", "wait");
           return;
         }
         await openRoom(result.id);
@@ -908,7 +907,7 @@ export function App() {
               notify(
                 messages[authError] ||
                   "Google sign-in didn’t complete. Please try again.",
-                true,
+                "error",
               );
             } else if (googleResult === "google") {
               notify("Signed in with Google. Welcome to Charoo.");
@@ -940,7 +939,7 @@ export function App() {
             setModal("shared");
         } catch (e) {
           if (!String((e as Error).message).includes("Sign in"))
-            notify((e as Error).message, true);
+            notify((e as Error).message, "error");
           if (new URLSearchParams(location.hash.slice(1)).has("room"))
             setModal("guest");
         } finally {
@@ -970,12 +969,6 @@ export function App() {
     window.addEventListener("hashchange", invitationChanged);
     return () => window.removeEventListener("hashchange", invitationChanged);
   }, []);
-  useEffect(() => {
-    if (toast) {
-      const t = setTimeout(() => setToast(""), 6500);
-      return () => clearTimeout(t);
-    }
-  }, [toast]);
   useEffect(() => {
     if (!mobileNav) return;
     const closeMenu = (event: KeyboardEvent) => {
@@ -1078,7 +1071,7 @@ export function App() {
         await api("/match", "DELETE");
       } catch {}
       if (!activeRef.current)
-        notify("No one was available this time. You can try again.");
+        notify("No one was available this time. You can try again.", "info");
     };
     const poll = async () => {
       if (polling || queueStartedAt.current !== startedAt) return;
@@ -1094,7 +1087,7 @@ export function App() {
         else if (result.timedOut) await timeoutSearch();
       } catch (e) {
         if (queueStartedAt.current === startedAt)
-          notify((e as Error).message, true);
+          notify((e as Error).message, "error");
       } finally {
         polling = false;
       }
@@ -1159,6 +1152,7 @@ export function App() {
         }
         notify(
           `Your request to join ${event.payload?.title || "the room"} was accepted. Welcome in.`,
+          "news",
         );
       });
       return;
@@ -1178,7 +1172,7 @@ export function App() {
         event.payload?.reason
           ? `Your request was declined: ${event.payload.reason}`
           : "Your request to join was declined.",
-        true,
+        "info",
       );
       return;
     }
@@ -1194,6 +1188,7 @@ export function App() {
           event.payload?.title
             ? `A new request to join “${event.payload.title}” is waiting for review.`
             : "A new request to join is waiting for review.",
+          "news",
         );
       return;
     }
@@ -1206,7 +1201,7 @@ export function App() {
       setActive(null);
       activeRef.current = null;
       roomIntent.current++;
-      notify("This room has closed.");
+      notify("This room has closed.", "info");
       background(loadSocial);
     }
     if (
@@ -1222,10 +1217,11 @@ export function App() {
       event.payload?.roomId &&
       event.payload?.requesterId === userRef.current?.id
     )
-      notify("Your request was accepted. Find the chat in Chats.");
+      notify("Your request was accepted. Find the chat in Chats.", "news");
     if (event.type === "request" && event.payload?.kind === "RECONNECT")
       notify(
         `${event.payload.requesterName || "Someone"} wants to reconnect with you.`,
+        "news",
       );
     if (
       ["request", "call.request"].includes(event.type) &&
@@ -1272,7 +1268,7 @@ export function App() {
     if (event.type === "session.revoked") {
       setUser(null);
       setActive(null);
-      notify("Your session is no longer available.", true);
+      notify("Your session is no longer available.", "error");
     }
   };
   useEffect(() => {
@@ -1415,7 +1411,7 @@ export function App() {
         roomToken:
           new URLSearchParams(location.hash.slice(1)).get("room") || undefined,
       });
-      notify(r.message);
+      notify(r.message, "wait");
       setModal(null);
     });
   }
@@ -1484,7 +1480,7 @@ export function App() {
       input?.focus();
       input?.select();
       setInviteCopyMessage("Link selected. Copy it manually.");
-      notify("Link selected. Copy it manually.");
+      notify("Link selected. Copy it manually.", "info");
     }
   }
   async function submitMessage(payload: any) {
@@ -1532,7 +1528,7 @@ export function App() {
             : item,
         ),
       );
-      notify(`${(e as Error).message} — tap to retry.`, true);
+      notify(`${(e as Error).message} — tap to retry.`, "error");
     }
   }
   async function sendMessage(e: FormEvent) {
@@ -1571,7 +1567,7 @@ export function App() {
             : item,
         ),
       );
-      notify(`${(e as Error).message} — tap to retry.`, true);
+      notify(`${(e as Error).message} — tap to retry.`, "error");
     }
   }
   // Re-encoding drops EXIF/GPS metadata, applies camera orientation and keeps photos under the 5 MB server limit.
@@ -1725,13 +1721,13 @@ export function App() {
         kind,
         roomId: activeRef.current?.id,
       });
-      notify("Request sent. They decide whether to accept.");
+      notify("Request sent. They decide whether to accept.", "wait");
     });
   const reconnect = (targetId: string) =>
     act(async () => {
       await api("/requests", "POST", { targetId, kind: "RECONNECT" });
       await loadSocial();
-      notify("Reconnect request sent. They decide whether to accept.");
+      notify("Reconnect request sent. They decide whether to accept.", "wait");
     });
   const cancelRequest = (id: string) =>
     act(async () => {
@@ -1846,10 +1842,10 @@ export function App() {
       if (r.roomId) await connectMatch(r.roomId);
       else if (r.timedOut) {
         queueStartedAt.current = null;
-        notify("No one was available this time. You can try again.");
+        notify("No one was available this time. You can try again.", "info");
       } else {
         setQueue(true);
-        notify("Looking for someone new…");
+        notify("Looking for someone new…", "wait");
       }
     });
   // Saves the quick-chat picture right away, keeping the rest of the profile.
@@ -1932,7 +1928,7 @@ export function App() {
       if (result.roomId) await connectMatch(result.roomId);
       else if (result.timedOut) {
         queueStartedAt.current = null;
-        notify("No one was available this time. You can try again.");
+        notify("No one was available this time. You can try again.", "info");
       } else setQueue(true);
     });
   };
@@ -2006,7 +2002,7 @@ export function App() {
             onVideoInvite={(targetId) =>
               act(async () => {
                 await api("/calls", "POST", { roomId: active.id, targetId });
-                notify("Video call invitation sent.");
+                notify("Video call invitation sent.", "wait");
                 await loadSocial();
               })
             }
@@ -2213,7 +2209,11 @@ export function App() {
             role="status"
             aria-live="polite"
           >
-            <Clock size={18} />
+            {pendingJoin.rejected ? (
+              <CircleAlert size={18} />
+            ) : (
+              <Clock size={18} />
+            )}
             <div>
               <strong>
                 {pendingJoin.rejected
@@ -4082,7 +4082,7 @@ export function App() {
       {callId && (
         <Modal
           title="Private video call"
-          onClose={() => notify("End the call to close this window.")}
+          onClose={() => notify("End the call to close this window.", "info")}
         >
           <Suspense fallback={<p>Loading video…</p>}>
             <VideoCall
@@ -4091,23 +4091,12 @@ export function App() {
                 setCallId(null);
                 act(loadSocial);
               }}
-              onError={(s) => notify(s, true)}
+              onError={(s) => notify(s, "error")}
             />
           </Suspense>
         </Modal>
       )}
-      {toast && (
-        <div
-          className={`toast ${error ? "error" : ""}`}
-          role={error ? "alert" : "status"}
-        >
-          {error ? <Flag size={17} /> : <Check size={17} />}
-          <span>{toast}</span>
-          <button onClick={() => setToast("")} aria-label="Dismiss">
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
       {kicked && (
         <Modal title="You were removed" onClose={() => setKicked(null)}>
           <p>
@@ -4514,7 +4503,7 @@ export function App() {
                 ) {
                   notify(
                     "Add a short reason (3-300 characters) so they understand why.",
-                    true,
+                    "error",
                   );
                   return;
                 }
