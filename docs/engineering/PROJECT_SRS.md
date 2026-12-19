@@ -28,13 +28,13 @@ Use the exact requirement text/status in the SRS. These checks restate existing 
 | Requirements | Representative acceptance check |
 |---|---|
 | FR-01, FR-02 | Given guest entry or configured sign-in, preserve the appropriate identity/profile and pending invitation; reject reuse of one-use credentials. Optional profile data follows shared validation. |
-| FR-03, FR-04 | Given creation or invitation entry, enforce configured eligibility, expiry and host approval. Pending requests must not bypass later blocks. IMP-01/IMP-03 remain open. |
-| FR-05 | Given an authorized submission retried with the same client ID, persist one logical message and return the authoritative outcome. Keep history scoped to its room. IMP-06/IMP-07 remain open. |
+| FR-03, FR-04 | Given creation or invitation entry, enforce configured eligibility, expiry and host approval. Pending requests must not bypass later blocks. IMP-01/IMP-03 resolved 2026-12-19. |
+| FR-05 | Given an authorized submission retried with the same client ID, persist one logical message and return the authoritative outcome. Keep history scoped to its room. IMP-06/IMP-07 resolved 2026-12-19. |
 | FR-06, FR-07 | Given matching, consent, block, mute or removal actions, enforce applicable server-owned participation rules. Reconnect requires a valid archive, peer consent and no block; preserve privacy findings. |
 | FR-08 | Given a staff action, authorize its specific role and audit it. Production requires authentication even if development no-auth administration is configured. |
-| FR-09 | Given an unconfigured provider or disabled feature, return explicit unavailability. When enabled, enforce scanner capabilities, call consent and history-free assistant requests. IMP-02 remains open. |
-| FR-10 | Given an expired resource before cleanup runs, authorization rejects expired access; cleanup follows retention/anonymization rules. IMP-04 remains open. |
-| FR-11 | Changed flows need usable mobile/desktop, keyboard/focus, loading/error/retry states and preservation of navigation intent. This is a target; IMP-05–IMP-08 remain open. |
+| FR-09 | Given an unconfigured provider or disabled feature, return explicit unavailability. When enabled, enforce scanner capabilities, call consent and history-free assistant requests. IMP-02 resolved 2026-12-19. |
+| FR-10 | Given an expired resource before cleanup runs, authorization rejects expired access; cleanup follows retention/anonymization rules. IMP-04 resolved 2026-12-19. |
+| FR-11 | Changed flows need usable mobile/desktop, keyboard/focus, loading/error/retry states and preservation of navigation intent. This is a target; IMP-05–IMP-08 resolved 2026-12-19. |
 | FR-12 | [Quick-chat milestones](../../SRS.md#quick-chat-disclosure-milestones-fr-12): at least five qualifying messages **each** make permitted ASL eligible; at least ten **each** notify both and prompt owners with pictures. Only an owner's approval reveals their own picture. Decline/dismissal keeps it hidden with a share-later chat notice/action. Implemented locally with private account pictures and room-scoped consent; profile uploads use authenticated private storage and basic format/size checks without an external scanner. See the matrix for verification limits. |
 | BE-01–BE-07 | [Backend requirements](../../SRS.md#backend-requirements-and-ownership): authoritative access checks, transactional state/outbox commits, recovery, confidentiality, boundary security, media safety and persistence evolution. |
 | AD-01–AD-05 | [Architecture decisions](../../SRS.md#architecture-decisions): REST/WebSocket split, justified timers, separate runtime configurations and proportionate changes. |

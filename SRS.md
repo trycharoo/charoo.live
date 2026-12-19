@@ -25,18 +25,18 @@ Charoo provides temporary conversations, shared rooms and persistent contacts. P
 
 ## Open implementation findings
 
-**Flagged only; no application fixes applied.** A focused source review and isolated local reproductions found the following exceptions to the intended requirements. Detailed triggers, source locations, evidence, limits and suggested directions are in [docs/IMPLEMENTATION_REVIEW.md](./docs/IMPLEMENTATION_REVIEW.md). All remain open. P1 means prompt attention or resolution before enabling the affected integration; P2 means a confirmed defect to schedule.
+**IMP-01–IMP-11 are resolved (IMP-01–IMP-08 on 2026-12-19).** A focused source review and isolated local reproductions found the following exceptions to the intended requirements. Detailed triggers, source locations, evidence, limits and suggested directions are in [docs/IMPLEMENTATION_REVIEW.md](./docs/IMPLEMENTATION_REVIEW.md). P1 means prompt attention or resolution before enabling the affected integration; P2 means a confirmed defect to schedule.
 
 | Finding                                          | Priority/status            | Incorrect behavior or implementation gap                                                                             | Requirements        |
 | ------------------------------------------------ | -------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| [IMP-01](./docs/IMPLEMENTATION_REVIEW.md#imp-01) | P1 / confirmed             | An old pending approval grants room read/write access after either party blocks the other.                           | FR-04, FR-07, BE-01 |
-| [IMP-02](./docs/IMPLEMENTATION_REVIEW.md#imp-02) | P1 / conditional video     | LiveKit deletion uses the wrong permission, so server-side call termination remains pending.                         | FR-09, BE-03, BE-06 |
-| [IMP-03](./docs/IMPLEMENTATION_REVIEW.md#imp-03) | P2 / confirmed             | An unrelated authenticated user with the room UUID can read its private title through join-status.                   | FR-04, FR-07, BE-01 |
-| [IMP-04](./docs/IMPLEMENTATION_REVIEW.md#imp-04) | P2 / confirmed             | Stale indexed creator IDs prevent expired guest creators from being deleted after room purge.                        | FR-10, BE-02        |
-| [IMP-05](./docs/IMPLEMENTATION_REVIEW.md#imp-05) | P2 / confirmed             | A delayed room-open response overrides a newer room selection.                                                       | FR-11               |
-| [IMP-06](./docs/IMPLEMENTATION_REVIEW.md#imp-06) | P2 / confirmed             | A delayed pagination response inserts one room's messages into another room's display.                               | FR-05, FR-11        |
-| [IMP-07](./docs/IMPLEMENTATION_REVIEW.md#imp-07) | P2 / confirmed             | Routine refresh discards previously loaded history pages and their pagination position.                              | FR-05, FR-11        |
-| [IMP-08](./docs/IMPLEMENTATION_REVIEW.md#imp-08) | P2 / confirmed             | A transient presence failure leaves a healthy socket marked offline and keeps fallback polling active.               | AD-02, AD-03, FR-11 |
+| [IMP-01](./docs/IMPLEMENTATION_REVIEW.md#imp-01) | P1 / resolved | Approval rechecks the requester/host block (both directions) and returns 403; the host can still decline. | FR-04, FR-07, BE-01 |
+| [IMP-02](./docs/IMPLEMENTATION_REVIEW.md#imp-02) | P1 / resolved | `endCall` signs DeleteRoom with the `roomCreate` grant LiveKit requires; tests verify the grant. | FR-09, BE-03, BE-06 |
+| [IMP-03](./docs/IMPLEMENTATION_REVIEW.md#imp-03) | P2 / resolved | Join-status `NONE` returns only `status` and `roomId`; applicants still see their own request state. | FR-04, FR-07, BE-01 |
+| [IMP-04](./docs/IMPLEMENTATION_REVIEW.md#imp-04) | P2 / resolved | Projection upsert updates `creator_id` (scrubbed on purge); guest cleanup ignores purged tombstones, repairing old rows. | FR-10, BE-02        |
+| [IMP-05](./docs/IMPLEMENTATION_REVIEW.md#imp-05) | P2 / resolved | Room opens carry a navigation intent; a response for an abandoned open is ignored. | FR-11               |
+| [IMP-06](./docs/IMPLEMENTATION_REVIEW.md#imp-06) | P2 / resolved | Pagination drops a response whose navigation intent is stale and ignores duplicate messages. | FR-05, FR-11        |
+| [IMP-07](./docs/IMPLEMENTATION_REVIEW.md#imp-07) | P2 / resolved | Refresh merges the newest page into the loaded window and keeps the older cursor when pages overlap. | FR-05, FR-11        |
+| [IMP-08](./docs/IMPLEMENTATION_REVIEW.md#imp-08) | P2 / resolved | Presence failures no longer touch transport state; only socket open/close drive `connected` and fallback polling. | AD-02, AD-03, FR-11 |
 | [IMP-09](./docs/IMPLEMENTATION_REVIEW.md#imp-09) | P2 / resolved              | Celld wrapper removed; `dev.ts` and Vite both resolve `WORKER_PORT` from merged environment.                       | AD-04               |
 | [IMP-10](./docs/IMPLEMENTATION_REVIEW.md#imp-10) | P2 / resolved              | Unchecked healthy-port reuse removed; `pnpm dev:worker` starts `wrangler dev` directly with current bindings.        | AD-04               |
 | [IMP-11](./docs/IMPLEMENTATION_REVIEW.md#imp-11) | P2 / resolved              | Development `ensureSchema` executes migrations via `DB.batch` instead of multiline `DB.exec`.                        | BE-07, AD-04        |
