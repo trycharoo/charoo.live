@@ -301,12 +301,31 @@ const personaFromForm = (form: HTMLFormElement, avatar: string) => ({
   region: field(form, "personaRegion").trim(),
 });
 // Quick-chat distance limit, kept on this device. null means anywhere.
-const distanceSteps = [5, 10, 25, 50, 100, 250, 500, 1000, null] as const;
+// The slider is continuous on a log scale so short distances get fine control.
+const KM_MIN = 5,
+  KM_MAX = 1000;
+const kmAt = (t: number) =>
+  Math.round(KM_MIN * (KM_MAX / KM_MIN) ** Math.min(1, Math.max(0, t)));
+const positionOf = (km: number) =>
+  Math.log(km / KM_MIN) / Math.log(KM_MAX / KM_MIN);
 const savedMaxKm = (): number | null => {
   const v = Number(localStorage.getItem("charoo.maxKm"));
-  return distanceSteps.includes(v as never) ? v : null;
+  return Number.isInteger(v) && v >= KM_MIN && v <= 20000
+    ? Math.min(v, KM_MAX)
+    : null;
 };
+// One-time device position for the map; falls back to the network estimate.
+const deviceLocation = () =>
+  new Promise<{ lat: number; lon: number } | null>((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => resolve(null),
+      { maximumAge: 5 * 60000, timeout: 8000 },
+    );
+  });
 function DistanceSlider() {
+  const mapRequest = useRef(0);
   const [km, setKm] = useState(savedMaxKm),
     // Where "No limit" returns to when switched off.
     [lastKm, setLastKm] = useState(() => savedMaxKm() ?? 50),
@@ -321,6 +340,13 @@ function DistanceSlider() {
     } else localStorage.removeItem("charoo.maxKm");
   };
   const label = km ? `Up to ${km} km` : "No limit";
+  // Thumb position is local state so dragging stays fluid; the saved km is
+  // rounded from it.
+  const [pos, setPos] = useState(() => positionOf(savedMaxKm() ?? 50));
+  useEffect(() => {
+    // Only follow external changes (e.g. "No limit" toggled back on).
+    if (km && kmAt(pos) !== km) setPos(positionOf(Math.min(KM_MAX, km)));
+  }, [km]);
   return (
     <div className="distance-slider">
       <label htmlFor="match-distance">
@@ -332,11 +358,15 @@ function DistanceSlider() {
         id="match-distance"
         type="range"
         min={0}
-        max={distanceSteps.length - 1}
-        step={1}
-        value={distanceSteps.indexOf(km as never)}
+        max={1}
+        step={0.01}
+        value={pos}
         aria-valuetext={label}
-        onChange={(e) => choose(distanceSteps[Number(e.target.value)] ?? null)}
+        onChange={(e) => {
+          const t = Number(e.target.value);
+          setPos(t);
+          choose(kmAt(t));
+        }}
       />
       <div className="distance-controls">
         <button
@@ -352,15 +382,22 @@ function DistanceSlider() {
           className="button small secondary"
           aria-expanded={map !== "closed"}
           onClick={async () => {
+            // A newer click (or Hide) makes any lookup still in flight stale.
+            const mine = ++mapRequest.current;
             if (map !== "closed") return setMap("closed");
             setMap("loading");
             try {
+              // The device's real position beats the IP estimate, which can land
+              // in the wrong province. Only map tiles (area-level) go to OSM.
+              const here = await deviceLocation();
+              if (mine !== mapRequest.current) return;
+              if (here) return setMap(here);
               const r = await api<{ at: { lat: number; lon: number } | null }>(
                 "/match/location",
               );
-              setMap(r.at ?? "none");
+              if (mine === mapRequest.current) setMap(r.at ?? "none");
             } catch {
-              setMap("none");
+              if (mine === mapRequest.current) setMap("none");
             }
           }}
         >
@@ -376,7 +413,8 @@ function DistanceSlider() {
       )}
       {typeof map === "object" && <DistanceMap at={map} km={km} />}
       <small className="form-note">
-        Based on your approximate network location. Both people's limits apply.
+        The map uses your device location if you allow it; matching uses your
+        approximate network location. Both people's limits apply.
       </small>
     </div>
   );

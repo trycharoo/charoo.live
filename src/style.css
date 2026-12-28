@@ -5762,6 +5762,12 @@ canvas {
   border-radius: 8px;
   background: var(--surface-raised);
 }
+.distance-map-tiles {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
 .distance-map-view img {
   position: absolute;
   max-width: none;
