@@ -390,6 +390,10 @@ export function App() {
   } = useTheme();
   const [themeOpen, setThemeOpen] = useState(false);
   const bootstrapped = useRef(false);
+  const [online, setOnline] = useState<{
+    count: number;
+    users: { displayName: string; verified: boolean; self: boolean }[];
+  } | null>(null);
   const [user, setUser] = useState<User | null>(null),
     [loading, setLoading] = useState(true),
     [page, setPage] = useState<Page>(
@@ -860,6 +864,43 @@ export function App() {
       setPrivacyOk(false);
     }
   }, [modal]);
+  // Everyone online, pushed by SSE only when the list changes. The stream
+  // closes while the tab is hidden so idle tabs hold no server connection.
+  useEffect(() => {
+    if (!user?.id) return setOnline(null);
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const sync = () => {
+      clearTimeout(retry);
+      if (document.visibilityState === "visible") {
+        if (source) return;
+        const s = (source = new EventSource("/api/online/stream", {
+          withCredentials: true,
+        }));
+        s.addEventListener("online", (e) =>
+          setOnline(JSON.parse((e as MessageEvent).data)),
+        );
+        // A non-200 reply (429 stream cap, 401 expired session) makes the
+        // browser give up for good; reopen later instead of staying dead.
+        s.onerror = () => {
+          if (s.readyState !== EventSource.CLOSED) return;
+          source = null;
+          setOnline(null);
+          retry = setTimeout(sync, 30000);
+        };
+      } else {
+        source?.close();
+        source = null;
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", sync);
+      source?.close();
+    };
+  }, [user?.id]);
   // Sidebar account chip shows the signed-in person's own profile photo.
   useEffect(() => {
     if (!user?.id) return setMyPhotoUrl(null);
@@ -2060,6 +2101,24 @@ export function App() {
                 <p>Your next group chat is just a link away.</p>
               )}
             </div>
+            {online && (
+              <section className="sidebar-online" aria-label="Online now">
+                <div className="eyebrow">ONLINE NOW · {online.count}</div>
+                <ul>
+                  {online.users.map((u, i) => (
+                    <li key={i}>
+                      <span className="online-dot" aria-hidden="true" />
+                      <span className="online-name">{u.displayName}</span>
+                      {u.verified && <Check size={12} aria-label="Verified" />}
+                      {u.self && <small>you</small>}
+                    </li>
+                  ))}
+                </ul>
+                {online.count > online.users.length && (
+                  <p>+{online.count - online.users.length} more</p>
+                )}
+              </section>
+            )}
             <div className="sidebar-bottom">
               <button
                 onClick={() => {

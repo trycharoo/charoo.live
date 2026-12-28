@@ -43,7 +43,10 @@ type UserClient = Pick<
   UserHub,
   "presence" | "setPresence" | "offline" | "notify" | "limit" | "fetch"
 >;
-type DiscoveryClient = Pick<Discovery, "notify" | "fetch">;
+type DiscoveryClient = Pick<
+  Discovery,
+  "notify" | "fetch" | "seen" | "gone" | "blocksChanged"
+>;
 type RateClient = Pick<RateLimiter, "limit">;
 export interface Env {
   WEB_ORIGIN: string;
