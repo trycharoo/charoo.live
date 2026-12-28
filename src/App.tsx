@@ -3358,6 +3358,16 @@ export function App() {
                 {active.type === "STRANGER" && user && !active.asl_revealed && (
                   <QuickChatKeepChatting progress={active.aslProgress || []} />
                 )}
+                {/* FR-12: pinned above the history so the reveal is seen, not buried under new messages. */}
+                {active.type === "STRANGER" && user && (
+                  <QuickChatDisclosure
+                    key={active.id}
+                    userId={user.id}
+                    aslRevealed={Boolean(active.asl_revealed)}
+                    participants={active.participants || []}
+                    sharing={active.pictureSharing}
+                  />
+                )}
                 {active.type === "STRANGER" &&
                   peers.length > 0 &&
                   peers.every((p: any) => p.online === false) && (
@@ -3551,15 +3561,6 @@ export function App() {
                         )}
                       </div>
                     ))}
-                  {active.type === "STRANGER" && user && (
-                    <QuickChatDisclosure
-                      key={active.id}
-                      userId={user.id}
-                      aslRevealed={Boolean(active.asl_revealed)}
-                      participants={active.participants || []}
-                      sharing={active.pictureSharing}
-                    />
-                  )}
                   {typing && <p className="typing">Someone is typing…</p>}
                   <div ref={chatEnd} />
                   {unseenMessage && (
