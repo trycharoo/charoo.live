@@ -185,7 +185,6 @@ const profileFromForm = (
   form: HTMLFormElement,
   previous?: Profile,
 ): Profile => ({
-  region: "",
   bio: "",
   interests: [],
   aslVisibility: "private",
@@ -194,6 +193,7 @@ const profileFromForm = (
   displayName: field(form, "displayName").trim(),
   age: field(form, "age") ? Number(field(form, "age")) : null,
   gender: field(form, "gender"),
+  region: field(form, "region").trim(),
 });
 function JoinProfileFields({ profile }: { profile?: Profile }) {
   const sexes = ["Male", "Female", "Other"];
@@ -241,6 +241,16 @@ function JoinProfileFields({ profile }: { profile?: Profile }) {
           </select>
         </label>
       </div>
+      <label>
+        Location (optional)
+        <input
+          name="region"
+          maxLength={80}
+          autoComplete="address-level2"
+          placeholder="City or region only"
+          defaultValue={profile?.region || ""}
+        />
+      </label>
     </>
   );
 }
@@ -3169,7 +3179,6 @@ export function App() {
                     act(async () => {
                       const r = await api("/me/profile", "PATCH", {
                         ...profileFromForm(f, user.profile),
-                        region: field(f, "region"),
                         bio: field(f, "bio"),
                         interests: field(f, "interests")
                           .split(",")
@@ -3198,15 +3207,6 @@ export function App() {
                   <p className="form-note" id="profile-bio-help">
                     A short introduction, up to 300 characters.
                   </p>
-                  <label>
-                    Approximate region
-                    <input
-                      name="region"
-                      placeholder="City or region only"
-                      maxLength={80}
-                      defaultValue={user.profile.region}
-                    />
-                  </label>
                   <label>
                     Interests, separated by commas
                     <input
@@ -4424,8 +4424,8 @@ export function App() {
               </p>
               <JoinProfileFields />
               <p className="form-note">
-                Age and sex are optional. Quick chat shows them after five
-                messages each; in group rooms you choose what to show.
+                Age, sex and location are optional. Quick chat shows them after
+                five messages each; in group rooms you choose what to show.
               </p>
               <button
                 className="button"
