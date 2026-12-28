@@ -25,15 +25,15 @@ test("the distance picker has a No limit toggle and a radius map", async ({
   await page.getByRole("button", { name: "Find a conversation" }).click();
   const noLimit = page.getByRole("button", { name: "No limit" });
   await expect(noLimit).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel(/Match distance/).fill("3");
+  await page.getByLabel(/Match distance/).fill("0.5");
   await expect(noLimit).toHaveAttribute("aria-pressed", "false");
   expect(await page.evaluate(() => localStorage.getItem("charoo.maxKm"))).toBe(
-    "50",
+    "71",
   );
   await page.getByRole("button", { name: "Show on map" }).click();
   await expect(
     page.getByRole("img", {
-      name: "Map of a 50 km radius around your approximate location",
+      name: "Map of a 71 km radius around your location",
     }),
   ).toBeVisible();
   expect(tiles.length).toBeGreaterThan(0);
@@ -53,7 +53,7 @@ test("the distance picker has a No limit toggle and a radius map", async ({
   );
   // Switching No limit off returns to the last distance.
   await noLimit.click();
-  await expect(page.getByText("Up to 50 km")).toBeVisible();
+  await expect(page.getByText("Up to 71 km")).toBeVisible();
   await page.getByRole("button", { name: "Hide map" }).click();
   located = false;
   await page.getByRole("button", { name: "Show on map" }).click();

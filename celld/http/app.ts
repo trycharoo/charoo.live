@@ -150,6 +150,18 @@ app.post(
     const a = actor(c),
       input = c.get("input");
     const p = unwrap(await hub(c.env, a.userId).setPresence(a, input));
+    // Best-effort: the shared online list must not fail a presence update.
+    const discovery = c.env.DISCOVERY.getByName("charoo");
+    const u = c.get("user");
+    await (
+      p.status === "Offline"
+        ? discovery.gone(a.userId)
+        : discovery.seen({
+            id: u.id,
+            displayName: u.display_name,
+            verified: u.verified,
+          })
+    ).catch(() => {});
     // Offline users and closing pages cannot keep searching; free the
     // queue slot now. Either case also marks the user away in their room
     // (a closing offline page previously skipped the room update).
@@ -167,6 +179,14 @@ app.post(
 );
 app.get("/api/events/socket", (c) =>
   hub(c.env, actor(c).userId).fetch(socketRequest(c)),
+);
+app.get("/api/online/stream", (c) =>
+  c.env.DISCOVERY.getByName("charoo").fetch(
+    new Request("https://discovery/online", {
+      headers: { "X-Charoo-User": actor(c).userId },
+      signal: c.req.raw.signal,
+    }),
+  ),
 );
 app.get("/api/discovery/socket", (c) =>
   c.env.DISCOVERY.getByName("charoo").fetch(socketRequest(c)),

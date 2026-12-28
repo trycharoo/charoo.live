@@ -752,6 +752,10 @@ export class AppCoordinator extends DurableObject<Env> {
             await this.ctx.storage.setAlarm(Date.now() + 1000);
             await this.deliverInternal(revokeId);
             await this.deliverInternal(eventId);
+            // Best-effort: hide/show the pair in open "Online now" streams.
+            await env.DISCOVERY.getByName("charoo")
+              .blocksChanged(u.id, input.targetId)
+              .catch(() => {});
             return null;
           }
           case "unblock": {
@@ -767,6 +771,10 @@ export class AppCoordinator extends DurableObject<Env> {
                 ),
               ],
             );
+            // Best-effort: hide/show the pair in open "Online now" streams.
+            await env.DISCOVERY.getByName("charoo")
+              .blocksChanged(u.id, input.targetId)
+              .catch(() => {});
             return null;
           }
           case "settings": {

@@ -221,7 +221,12 @@ export async function fixture() {
         .getByName(actor.userId)
         .setPresence(actor, { status: "Online", heartbeat: false }),
     );
-    return { actor, token: value.token as string, csrf: value.csrf as string };
+    return {
+      actor,
+      name: value.user.displayName as string,
+      token: value.token as string,
+      csrf: value.csrf as string,
+    };
   }
   async function drain() {
     for (const row of (await db.prepare("SELECT id FROM app_outbox").all())

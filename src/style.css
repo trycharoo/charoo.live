@@ -228,6 +228,41 @@ small {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.sidebar-online {
+  margin-top: 24px;
+  flex-shrink: 0;
+}
+.sidebar-online ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+}
+.sidebar-online li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.sidebar-online .online-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-online small,
+.sidebar-online p {
+  font-size: 11px;
+  color: var(--muted);
+}
+.online-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+}
 .sidebar-bottom {
   margin-top: auto;
   padding-top: 20px;
@@ -1333,6 +1368,13 @@ dialog label {
 .message.own .message-bubble button {
   color: var(--on-accent);
 }
+.message-image img {
+  display: block;
+  max-width: min(280px, 100%);
+  max-height: 320px;
+  border-radius: 6px;
+  object-fit: cover;
+}
 .message-tools {
   display: flex;
   gap: 8px;
@@ -1593,6 +1635,9 @@ dialog label {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.room-sidebar > * {
+  flex-shrink: 0;
+}
 .room-sidebar-heading {
   display: flex;
   align-items: center;
@@ -1654,7 +1699,7 @@ dialog label {
   align-items: center;
   justify-content: space-between;
   font-size: 16px;
-  margin: 0 0 15px;
+  margin: 0 0 10px;
 }
 .room-members > h3 > span {
   font-size: 12px;
@@ -1663,12 +1708,66 @@ dialog label {
   border-radius: 20px;
   padding: 4px 9px;
 }
+.room-members-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.room-members-search > svg {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.room-members-search input {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 34px 7px 32px;
+  font-size: 12px;
+}
+.room-members-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.room-sidebar .room-members-clear {
+  position: absolute;
+  right: 4px;
+  width: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.room-members-status {
+  margin: 0 0 8px;
+}
+.room-members-list {
+  max-height: clamp(220px, 40dvh, 360px);
+  overflow-y: auto;
+  margin: -2px -6px 0 -2px;
+  padding: 2px 6px 6px 2px;
+}
+.room-members-list > .participant:last-child {
+  margin-bottom: 0;
+}
+.room-members-cap {
+  margin: 8px 0 0;
+  font-size: 11px;
+}
 .room-sidebar .participant {
-  padding: 14px;
-  margin: 0 0 12px;
+  padding: 10px 12px;
+  margin: 0 0 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+.room-sidebar .participant .avatar {
+  width: 36px;
+  height: 36px;
 }
 .member-identity {
   min-width: 0;
@@ -1701,7 +1800,7 @@ dialog label {
   gap: 6px;
 }
 .member-badges > span {
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: 10px;
 }
 .muted-badge,
@@ -1715,23 +1814,46 @@ dialog label {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger-bg) 16%, transparent);
 }
+.room-sidebar .participant .member-profile {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
 .room-sidebar .participant-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
-  gap: 7px;
-  margin-top: 12px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 8px;
 }
 .room-sidebar .member-action {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
   justify-content: center;
-  gap: 5px;
-  min-height: 44px;
-  padding: 8px;
+  gap: 4px;
+  min-height: 38px;
+  padding: 6px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   background: var(--accent-soft);
   border: 1px solid var(--line-strong);
   color: var(--text);
   text-align: center;
+}
+.room-sidebar .member-action svg {
+  flex-shrink: 0;
+}
+@media (max-width: 960px), (pointer: coarse) {
+  .room-sidebar .member-action {
+    min-height: 44px;
+  }
+}
+@media (max-height: 520px) {
+  .room-members-list {
+    max-height: 190px;
+  }
 }
 .room-sidebar .member-action.active {
   border-color: var(--accent-line);
@@ -1745,11 +1867,11 @@ dialog label {
   color: var(--muted);
 }
 .member-more-actions {
-  margin-top: 5px;
+  margin-top: 2px;
 }
 .member-more-actions > summary {
   cursor: pointer;
-  padding: 12px 0;
+  padding: 6px 0 2px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -1871,6 +1993,15 @@ dialog label {
   color: var(--accent-text);
   border-radius: 20px;
   padding: 4px 9px;
+}
+.join-queue-list {
+  max-height: clamp(180px, 30dvh, 260px);
+  overflow-y: auto;
+  margin: -2px -6px 0 -2px;
+  padding: 2px 6px 6px 2px;
+}
+.join-queue-list > .join-request:last-child {
+  margin-bottom: 0;
 }
 .join-request {
   padding: 12px;
@@ -5727,6 +5858,12 @@ canvas {
   border-radius: 8px;
   background: var(--surface-raised);
 }
+.distance-map-tiles {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
 .distance-map-view img {
   position: absolute;
   max-width: none;
@@ -6191,6 +6328,193 @@ dialog .legal-consent input {
   .game-card .chevron,
   .dare-card {
     transition: none;
+    animation: none;
+  }
+}
+
+/* Stranger profile card: Charoo ink-and-pop style (polaroid photo + stat tiles),
+   pinned above the message list. */
+.quick-chat-disclosure {
+  flex-shrink: 0;
+  width: auto;
+  max-width: 520px;
+  max-height: 42dvh;
+  overflow-y: auto;
+  margin: 14px max(16px, calc((100% - 520px) / 2)) 4px;
+  padding: 0;
+  border: 2px solid var(--text);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 5px 5px 0 var(--shadow-ink);
+  animation: profile-card-drop 360ms var(--ease-out);
+}
+@keyframes profile-card-drop {
+  from {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
+.quick-chat-disclosure .stranger-profile-card {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 20px;
+  padding: 20px;
+  background:
+    radial-gradient(
+        color-mix(in srgb, var(--text) 14%, transparent) 0.8px,
+        transparent 0.8px
+      )
+      0 0 / 12px 12px,
+    var(--pop-lilac);
+}
+.quick-chat-disclosure .shared-profile-picture {
+  order: -1;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 132px;
+  padding: 8px 8px 10px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+  rotate: -3deg;
+}
+.quick-chat-disclosure .shared-profile-picture:has(img) {
+  rotate: none;
+}
+.quick-chat-disclosure .shared-profile-picture figcaption {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--muted);
+}
+.quick-chat-disclosure .preset-avatar-picture,
+.quick-chat-disclosure .profile-picture-placeholder {
+  width: 112px;
+  height: 112px;
+  max-width: 100%;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+}
+/* Real photos keep their own aspect ratio; never crop what the person shared. */
+.quick-chat-disclosure .shared-profile-picture img {
+  max-width: 112px;
+  max-height: 112px;
+  border: 0;
+  outline: 2px solid var(--text);
+  border-radius: 4px;
+}
+.quick-chat-disclosure .profile-picture-placeholder {
+  color: var(--text);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--accent) 0 10px,
+    var(--accent-soft) 10px 20px
+  );
+}
+.quick-chat-disclosure .profile-picture-placeholder svg {
+  padding: 10px;
+  box-sizing: content-box;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.quick-chat-disclosure .stranger-profile-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.quick-chat-disclosure .stranger-profile-fields > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 2px solid var(--text);
+  border-radius: 10px;
+  background: var(--panel);
+}
+/* Name gets the full row and the loudest type. */
+.quick-chat-disclosure .stranger-profile-fields > div:first-child {
+  grid-column: 1 / -1;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.quick-chat-disclosure .stranger-profile-fields > div:first-child dd {
+  font-size: 20px;
+  line-height: 1.15;
+}
+.quick-chat-disclosure .stranger-profile-fields > div:first-child dt {
+  color: inherit;
+  opacity: 0.7;
+}
+.quick-chat-disclosure .stranger-profile-fields dt {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.quick-chat-disclosure .stranger-profile-fields dd {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.quick-chat-disclosure .picture-sharing-milestone {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 2px solid var(--text);
+  background: var(--pop-mint);
+  font-size: 12px;
+}
+@media (max-width: 480px), (max-height: 500px) {
+  .quick-chat-disclosure {
+    padding: 0;
+    margin-inline: 12px;
+  }
+  .quick-chat-disclosure .stranger-profile-card {
+    gap: 12px 14px;
+    padding: 12px;
+  }
+  .quick-chat-disclosure .shared-profile-picture {
+    width: 92px;
+    padding: 5px 5px 7px;
+  }
+  .quick-chat-disclosure .shared-profile-picture figcaption {
+    font-size: 10px;
+  }
+  .quick-chat-disclosure .preset-avatar-picture,
+  .quick-chat-disclosure .profile-picture-placeholder {
+    width: 76px;
+    height: 76px;
+  }
+  .quick-chat-disclosure .shared-profile-picture img {
+    max-width: 76px;
+    max-height: 76px;
+  }
+  .quick-chat-disclosure .stranger-profile-fields {
+    gap: 6px;
+  }
+  .quick-chat-disclosure .stranger-profile-fields > div {
+    padding: 5px 8px;
+  }
+  .quick-chat-disclosure .stranger-profile-fields > div:first-child dd {
+    font-size: 16px;
+  }
+  .quick-chat-disclosure .stranger-profile-fields dd {
+    font-size: 13px;
+  }
+}
+/* Short landscape phones: keep most of the height for the conversation. */
+@media (max-height: 500px) {
+  .quick-chat-disclosure {
+    max-height: 24dvh;
+    margin-top: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-chat-disclosure {
     animation: none;
   }
 }

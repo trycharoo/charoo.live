@@ -1,6 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
-import { authenticate, settings, eligible, type Actor } from "../shared/data";
+import {
+  all,
+  authenticate,
+  settings,
+  eligible,
+  type Actor,
+} from "../shared/data";
 import { result, requireThat } from "../shared/errors";
 import { sendSocket, closeSocket } from "../shared/sockets";
 import { z } from "@charoo/contracts";
@@ -150,11 +156,176 @@ class Hub extends DurableObject<Env> {
   }
 }
 export class RateLimiter extends Hub {}
+type OnlineUser = { id: string; displayName: string; verified: boolean };
+type Watcher = {
+  viewer: string;
+  hidden: Set<string>;
+  // False until the viewer's blocks are loaded, so nothing unfiltered is sent.
+  ready: boolean;
+  writer: WritableStreamDefaultWriter<Uint8Array>;
+  ends: number;
+};
+const ONLINE_LEASE_MS = 90000;
+const ONLINE_DEBOUNCE_MS = 3000;
+const ONLINE_KEEPALIVE_MS = 30000;
+// Streams end so EventSource reconnects and the session is re-authenticated.
+const ONLINE_STREAM_MS = 10 * 60000;
+const ONLINE_LIST_MAX = 100;
+const ONLINE_WATCHERS_MAX = 2000;
+const encoder = new TextEncoder();
 export class Discovery extends Hub {
+  private watchers = new Set<Watcher>();
+  private pending?: ReturnType<typeof setTimeout>;
+  private keepalive?: ReturnType<typeof setInterval>;
   protected override async validate(actor: Actor) {
     const u = await authenticate(this.env, actor);
     await eligible(this.env, u);
     return u;
+  }
+  // Called from presence heartbeats; only joins/renames trigger a broadcast.
+  async seen(u: OnlineUser) {
+    const row = this.ctx.storage.sql
+      .exec(
+        "SELECT value,until FROM charoo_values WHERE key=? AND until>?",
+        `online:${u.id}`,
+        Date.now(),
+      )
+      .toArray()[0];
+    const known = row ? (JSON.parse(row.value as string) as OnlineUser) : null;
+    const same =
+      known?.displayName === u.displayName && known.verified === u.verified;
+    // Heartbeats (25s) renew the 90s lease only every other time: this DO is
+    // global, so skipping the write and alarm halves its storage load.
+    if (same && Number(row?.until) - Date.now() > ONLINE_LEASE_MS / 2) return;
+    this.put(`online:${u.id}`, u, Date.now() + ONLINE_LEASE_MS);
+    await this.arm();
+    if (!same) this.changed();
+  }
+  async gone(id: string) {
+    if (!this.get(`online:${id}`)) return;
+    this.remove(`online:${id}`);
+    this.changed();
+  }
+  override async alarm() {
+    const rows = () =>
+      Number(
+        this.ctx.storage.sql
+          .exec(
+            "SELECT count(*) AS n FROM charoo_values WHERE key LIKE 'online:%'",
+          )
+          .toArray()[0]?.n,
+      );
+    const before = rows();
+    await super.alarm();
+    if (rows() < before) this.changed();
+  }
+  // A block or unblock changed: reload both people's hidden sets.
+  async blocksChanged(a: string, b: string) {
+    for (const w of this.watchers)
+      if (w.viewer === a || w.viewer === b) await this.loadHidden(w);
+    this.changed();
+  }
+  private async loadHidden(w: Watcher) {
+    const blocks = await all<{ user_id: string; target_id: string }>(
+      this.env,
+      "SELECT user_id,target_id FROM blocks WHERE user_id=? OR target_id=?",
+      [w.viewer, w.viewer],
+    );
+    w.hidden = new Set(
+      blocks.map((x) => (x.user_id === w.viewer ? x.target_id : x.user_id)),
+    );
+    w.ready = true;
+  }
+  override async fetch(request: Request) {
+    if (new URL(request.url).pathname !== "/online")
+      return super.fetch(request);
+    const viewer = request.headers.get("X-Charoo-User") || "";
+    let open = 0;
+    for (const w of this.watchers) if (w.viewer === viewer) open++;
+    if (!viewer || open >= 5 || this.watchers.size >= ONLINE_WATCHERS_MAX)
+      return new Response("Too many streams", { status: 429 });
+    const { readable, writable } = new TransformStream<Uint8Array>();
+    const w: Watcher = {
+      viewer,
+      hidden: new Set(),
+      ready: false,
+      writer: writable.getWriter(),
+      ends: Date.now() + ONLINE_STREAM_MS,
+    };
+    // Reserve the slot before awaiting so concurrent opens respect the cap.
+    this.watchers.add(w);
+    try {
+      await this.loadHidden(w);
+    } catch {
+      this.drop(w);
+      return new Response("Unavailable", { status: 503 });
+    }
+    request.signal?.addEventListener("abort", () => this.drop(w));
+    this.keepalive ??= setInterval(() => this.tick(), ONLINE_KEEPALIVE_MS);
+    // retry: a slow reconnect keeps clients from hammering after drops.
+    void this.write(w, `retry: 15000\n\n${this.event(w, this.online())}`);
+    return new Response(readable, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  private online(): OnlineUser[] {
+    // shortcut: reads every live row per broadcast; paginate past ~10k online.
+    return this.ctx.storage.sql
+      .exec(
+        "SELECT value FROM charoo_values WHERE key LIKE 'online:%' AND until>?",
+        Date.now(),
+      )
+      .toArray()
+      .map((r) => JSON.parse(r.value as string));
+  }
+  private event(w: Watcher, everyone: OnlineUser[]) {
+    const users = everyone
+      .filter((u) => !w.hidden.has(u.id))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+    // No ids: an id would let a quick-chat peer be matched to this list and
+    // defeat the anonymous-until-reveal rule. `self` marks the viewer.
+    return `event: online\ndata: ${JSON.stringify({
+      count: users.length,
+      users: users.slice(0, ONLINE_LIST_MAX).map((u) => ({
+        displayName: u.displayName,
+        verified: u.verified,
+        self: u.id === w.viewer,
+      })),
+    })}\n\n`;
+  }
+  private changed() {
+    if (this.pending || !this.watchers.size) return;
+    this.pending = setTimeout(() => {
+      this.pending = undefined;
+      const everyone = this.online();
+      for (const w of this.watchers)
+        if (w.ready) void this.write(w, this.event(w, everyone));
+    }, ONLINE_DEBOUNCE_MS);
+  }
+  private tick() {
+    const now = Date.now();
+    for (const w of this.watchers)
+      if (w.ends <= now) this.drop(w);
+      else void this.write(w, ": keepalive\n\n");
+  }
+  private async write(w: Watcher, text: string) {
+    try {
+      await w.writer.write(encoder.encode(text));
+    } catch {
+      this.drop(w);
+    }
+  }
+  private drop(w: Watcher) {
+    if (!this.watchers.delete(w)) return;
+    // abort, not close: close waits on writes a stalled client never drains.
+    w.writer.abort().catch(() => {});
+    if (!this.watchers.size) {
+      clearInterval(this.keepalive);
+      this.keepalive = undefined;
+    }
   }
 }
 export class UserHub extends Hub {

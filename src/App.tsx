@@ -185,7 +185,6 @@ const profileFromForm = (
   form: HTMLFormElement,
   previous?: Profile,
 ): Profile => ({
-  region: "",
   bio: "",
   interests: [],
   aslVisibility: "private",
@@ -194,6 +193,7 @@ const profileFromForm = (
   displayName: field(form, "displayName").trim(),
   age: field(form, "age") ? Number(field(form, "age")) : null,
   gender: field(form, "gender"),
+  region: field(form, "region").trim(),
 });
 function JoinProfileFields({ profile }: { profile?: Profile }) {
   const sexes = ["Male", "Female", "Other"];
@@ -241,6 +241,16 @@ function JoinProfileFields({ profile }: { profile?: Profile }) {
           </select>
         </label>
       </div>
+      <label>
+        Location (optional)
+        <input
+          name="region"
+          maxLength={80}
+          autoComplete="address-level2"
+          placeholder="City or region only"
+          defaultValue={profile?.region || ""}
+        />
+      </label>
     </>
   );
 }
@@ -301,12 +311,31 @@ const personaFromForm = (form: HTMLFormElement, avatar: string) => ({
   region: field(form, "personaRegion").trim(),
 });
 // Quick-chat distance limit, kept on this device. null means anywhere.
-const distanceSteps = [5, 10, 25, 50, 100, 250, 500, 1000, null] as const;
+// The slider is continuous on a log scale so short distances get fine control.
+const KM_MIN = 5,
+  KM_MAX = 1000;
+const kmAt = (t: number) =>
+  Math.round(KM_MIN * (KM_MAX / KM_MIN) ** Math.min(1, Math.max(0, t)));
+const positionOf = (km: number) =>
+  Math.log(km / KM_MIN) / Math.log(KM_MAX / KM_MIN);
 const savedMaxKm = (): number | null => {
   const v = Number(localStorage.getItem("charoo.maxKm"));
-  return distanceSteps.includes(v as never) ? v : null;
+  return Number.isInteger(v) && v >= KM_MIN && v <= 20000
+    ? Math.min(v, KM_MAX)
+    : null;
 };
+// One-time device position for the map; falls back to the network estimate.
+const deviceLocation = () =>
+  new Promise<{ lat: number; lon: number } | null>((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => resolve(null),
+      { maximumAge: 5 * 60000, timeout: 8000 },
+    );
+  });
 function DistanceSlider() {
+  const mapRequest = useRef(0);
   const [km, setKm] = useState(savedMaxKm),
     // Where "No limit" returns to when switched off.
     [lastKm, setLastKm] = useState(() => savedMaxKm() ?? 50),
@@ -321,6 +350,13 @@ function DistanceSlider() {
     } else localStorage.removeItem("charoo.maxKm");
   };
   const label = km ? `Up to ${km} km` : "No limit";
+  // Thumb position is local state so dragging stays fluid; the saved km is
+  // rounded from it.
+  const [pos, setPos] = useState(() => positionOf(savedMaxKm() ?? 50));
+  useEffect(() => {
+    // Only follow external changes (e.g. "No limit" toggled back on).
+    if (km && kmAt(pos) !== km) setPos(positionOf(Math.min(KM_MAX, km)));
+  }, [km]);
   return (
     <div className="distance-slider">
       <label htmlFor="match-distance">
@@ -332,11 +368,15 @@ function DistanceSlider() {
         id="match-distance"
         type="range"
         min={0}
-        max={distanceSteps.length - 1}
-        step={1}
-        value={distanceSteps.indexOf(km as never)}
+        max={1}
+        step={0.01}
+        value={pos}
         aria-valuetext={label}
-        onChange={(e) => choose(distanceSteps[Number(e.target.value)] ?? null)}
+        onChange={(e) => {
+          const t = Number(e.target.value);
+          setPos(t);
+          choose(kmAt(t));
+        }}
       />
       <div className="distance-controls">
         <button
@@ -352,15 +392,22 @@ function DistanceSlider() {
           className="button small secondary"
           aria-expanded={map !== "closed"}
           onClick={async () => {
+            // A newer click (or Hide) makes any lookup still in flight stale.
+            const mine = ++mapRequest.current;
             if (map !== "closed") return setMap("closed");
             setMap("loading");
             try {
+              // The device's real position beats the IP estimate, which can land
+              // in the wrong province. Only map tiles (area-level) go to OSM.
+              const here = await deviceLocation();
+              if (mine !== mapRequest.current) return;
+              if (here) return setMap(here);
               const r = await api<{ at: { lat: number; lon: number } | null }>(
                 "/match/location",
               );
-              setMap(r.at ?? "none");
+              if (mine === mapRequest.current) setMap(r.at ?? "none");
             } catch {
-              setMap("none");
+              if (mine === mapRequest.current) setMap("none");
             }
           }}
         >
@@ -376,7 +423,8 @@ function DistanceSlider() {
       )}
       {typeof map === "object" && <DistanceMap at={map} km={km} />}
       <small className="form-note">
-        Based on your approximate network location. Both people's limits apply.
+        The map uses your device location if you allow it; matching uses your
+        approximate network location. Both people's limits apply.
       </small>
     </div>
   );
@@ -390,6 +438,10 @@ export function App() {
   } = useTheme();
   const [themeOpen, setThemeOpen] = useState(false);
   const bootstrapped = useRef(false);
+  const [online, setOnline] = useState<{
+    count: number;
+    users: { displayName: string; verified: boolean; self: boolean }[];
+  } | null>(null);
   const [user, setUser] = useState<User | null>(null),
     [loading, setLoading] = useState(true),
     [page, setPage] = useState<Page>(
@@ -860,6 +912,43 @@ export function App() {
       setPrivacyOk(false);
     }
   }, [modal]);
+  // Everyone online, pushed by SSE only when the list changes. The stream
+  // closes while the tab is hidden so idle tabs hold no server connection.
+  useEffect(() => {
+    if (!user?.id) return setOnline(null);
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const sync = () => {
+      clearTimeout(retry);
+      if (document.visibilityState === "visible") {
+        if (source) return;
+        const s = (source = new EventSource("/api/online/stream", {
+          withCredentials: true,
+        }));
+        s.addEventListener("online", (e) =>
+          setOnline(JSON.parse((e as MessageEvent).data)),
+        );
+        // A non-200 reply (429 stream cap, 401 expired session) makes the
+        // browser give up for good; reopen later instead of staying dead.
+        s.onerror = () => {
+          if (s.readyState !== EventSource.CLOSED) return;
+          source = null;
+          setOnline(null);
+          retry = setTimeout(sync, 30000);
+        };
+      } else {
+        source?.close();
+        source = null;
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", sync);
+      source?.close();
+    };
+  }, [user?.id]);
   // Sidebar account chip shows the signed-in person's own profile photo.
   useEffect(() => {
     if (!user?.id) return setMyPhotoUrl(null);
@@ -1625,7 +1714,10 @@ export function App() {
       await api(`/media/${init.id}/complete`, "POST", {});
       await submitMessage({
         clientMessageId: randomUUID(),
-        text: `Attachment: ${file.name}`,
+        // Images render inline, so the text only shows in previews and notifications.
+        text: file.type.startsWith("image/")
+          ? "📷 Photo"
+          : `Attachment: ${file.name}`,
         attachmentId: init.id,
       });
     });
@@ -1715,6 +1807,8 @@ export function App() {
     choosePage("groups");
     setModal(userRef.current ? "joinProfile" : "guest");
   };
+  // Requests sent this session, so Add can show "Requested" instead of re-sending.
+  const [requested, setRequested] = useState<Set<string>>(new Set());
   const request = (targetId: string, kind: string) =>
     act(async () => {
       await api("/requests", "POST", {
@@ -1722,6 +1816,7 @@ export function App() {
         kind,
         roomId: activeRef.current?.id,
       });
+      setRequested((r) => new Set(r).add(`${targetId}:${kind}`));
       notify("Request sent. They decide whether to accept.", "wait");
     });
   const reconnect = (targetId: string) =>
@@ -1942,6 +2037,8 @@ export function App() {
   const isMuted = Boolean(
     active?.mutedUntil && Date.parse(active.mutedUntil) > Date.now(),
   );
+  // Quick chat: pictures unlock with the profile card (server enforces too).
+  const picturesLocked = active?.type === "STRANGER" && !active.asl_revealed;
   useEffect(() => {
     if (!active) return;
     const deadlines = [
@@ -1991,6 +2088,7 @@ export function App() {
             onInvite={openInvite}
             onCopyInvite={copyInvite}
             onRequest={request}
+            requested={requested}
             onModerate={moderation}
             onToggleBlock={toggleBlock}
             onNext={nextStranger}
@@ -2060,6 +2158,24 @@ export function App() {
                 <p>Your next group chat is just a link away.</p>
               )}
             </div>
+            {online && (
+              <section className="sidebar-online" aria-label="Online now">
+                <div className="eyebrow">ONLINE NOW · {online.count}</div>
+                <ul>
+                  {online.users.map((u, i) => (
+                    <li key={i}>
+                      <span className="online-dot" aria-hidden="true" />
+                      <span className="online-name">{u.displayName}</span>
+                      {u.verified && <Check size={12} aria-label="Verified" />}
+                      {u.self && <small>you</small>}
+                    </li>
+                  ))}
+                </ul>
+                {online.count > online.users.length && (
+                  <p>+{online.count - online.users.length} more</p>
+                )}
+              </section>
+            )}
             <div className="sidebar-bottom">
               <button
                 onClick={() => {
@@ -3063,7 +3179,6 @@ export function App() {
                     act(async () => {
                       const r = await api("/me/profile", "PATCH", {
                         ...profileFromForm(f, user.profile),
-                        region: field(f, "region"),
                         bio: field(f, "bio"),
                         interests: field(f, "interests")
                           .split(",")
@@ -3092,15 +3207,6 @@ export function App() {
                   <p className="form-note" id="profile-bio-help">
                     A short introduction, up to 300 characters.
                   </p>
-                  <label>
-                    Approximate region
-                    <input
-                      name="region"
-                      placeholder="City or region only"
-                      maxLength={80}
-                      defaultValue={user.profile.region}
-                    />
-                  </label>
                   <label>
                     Interests, separated by commas
                     <input
@@ -3252,6 +3358,16 @@ export function App() {
                 {active.type === "STRANGER" && user && !active.asl_revealed && (
                   <QuickChatKeepChatting progress={active.aslProgress || []} />
                 )}
+                {/* FR-12: pinned above the history so the reveal is seen, not buried under new messages. */}
+                {active.type === "STRANGER" && user && (
+                  <QuickChatDisclosure
+                    key={active.id}
+                    userId={user.id}
+                    aslRevealed={Boolean(active.asl_revealed)}
+                    participants={active.participants || []}
+                    sharing={active.pictureSharing}
+                  />
+                )}
                 {active.type === "STRANGER" &&
                   peers.length > 0 &&
                   peers.every((p: any) => p.online === false) && (
@@ -3332,27 +3448,43 @@ export function App() {
                             </span>
                           </div>
                         )}
-                        {m.text}
-                        {m.attachmentId && (
-                          <button
-                            className="text-button"
-                            onClick={() =>
-                              act(async () => {
-                                const r = await api(
-                                  `/media/${m.attachmentId}/download`,
-                                );
-                                window.open(
-                                  r.url,
-                                  "_blank",
-                                  "noopener,noreferrer",
-                                );
-                              })
-                            }
+                        {m.attachmentMime?.startsWith("image/") ? (
+                          <a
+                            className="message-image"
+                            href={`/api/media/${m.attachmentId}/content`}
+                            target="_blank"
+                            rel="noopener noreferrer"
                           >
-                            <Download size={15} />
-                            Download attachment
-                          </button>
+                            <img
+                              src={`/api/media/${m.attachmentId}/content`}
+                              alt={`Picture from ${m.name}`}
+                              loading="lazy"
+                            />
+                          </a>
+                        ) : (
+                          m.text
                         )}
+                        {m.attachmentId &&
+                          !m.attachmentMime?.startsWith("image/") && (
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                act(async () => {
+                                  const r = await api(
+                                    `/media/${m.attachmentId}/download`,
+                                  );
+                                  window.open(
+                                    r.url,
+                                    "_blank",
+                                    "noopener,noreferrer",
+                                  );
+                                })
+                              }
+                            >
+                              <Download size={15} />
+                              Download attachment
+                            </button>
+                          )}
                       </div>
                       <div className="message-tools">
                         {m.senderId === user?.id && (
@@ -3429,15 +3561,6 @@ export function App() {
                         )}
                       </div>
                     ))}
-                  {active.type === "STRANGER" && user && (
-                    <QuickChatDisclosure
-                      key={active.id}
-                      userId={user.id}
-                      aslRevealed={Boolean(active.asl_revealed)}
-                      participants={active.participants || []}
-                      sharing={active.pictureSharing}
-                    />
-                  )}
                   {typing && <p className="typing">Someone is typing…</p>}
                   <div ref={chatEnd} />
                   {unseenMessage && (
@@ -3491,17 +3614,20 @@ export function App() {
                   <div className="composer-row">
                     <label
                       className="icon-button attachment"
+                      aria-disabled={isMuted || picturesLocked}
                       title={
                         isMuted
                           ? "Pictures are disabled while muted"
-                          : "Send a picture"
+                          : picturesLocked
+                            ? "Keep chatting — pictures unlock once your profiles are shown"
+                            : "Send a picture"
                       }
                     >
                       <Paperclip size={20} />
                       <input
                         type="file"
                         aria-label="Send a picture"
-                        disabled={isMuted}
+                        disabled={isMuted || picturesLocked}
                         accept="image/*"
                         capture="environment"
                         onChange={(e) => {
@@ -4298,8 +4424,8 @@ export function App() {
               </p>
               <JoinProfileFields />
               <p className="form-note">
-                Age and sex are optional. Quick chat shows them after five
-                messages each; in group rooms you choose what to show.
+                Age, sex and location are optional. Quick chat shows them after
+                five messages each; in group rooms you choose what to show.
               </p>
               <button
                 className="button"

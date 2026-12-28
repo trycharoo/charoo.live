@@ -1045,6 +1045,12 @@ export class Room extends DurableObject<Env> {
             400,
             "File too large",
           );
+          // Quick chat: pictures unlock with the profile card (FR-12 five-message milestone).
+          requireThat(
+            room.type !== "STRANGER" || room.asl_revealed,
+            403,
+            "Keep chatting — pictures unlock once your profiles are shown",
+          );
           if (room.type === "AVAILABLE_TONIGHT")
             requireThat(
               cfg.available_room_media_enabled,
@@ -1465,6 +1471,9 @@ export class Room extends DurableObject<Env> {
         replyTo: m.reply_to,
         replyPreview: await this.replyPreview(actor, r, m.reply_to, lookup),
         attachmentId: m.attachment_id,
+        attachmentMime: m.attachment_id
+          ? (this.attachment(m.attachment_id)?.mime ?? null)
+          : null,
         reactions: grouped,
         readBy: ["STRANGER", "PRIVATE", "CONTACT"].includes(r.type)
           ? readers
