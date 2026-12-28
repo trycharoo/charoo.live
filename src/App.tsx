@@ -1794,6 +1794,8 @@ export function App() {
     choosePage("groups");
     setModal(userRef.current ? "joinProfile" : "guest");
   };
+  // Requests sent this session, so Add can show "Requested" instead of re-sending.
+  const [requested, setRequested] = useState<Set<string>>(new Set());
   const request = (targetId: string, kind: string) =>
     act(async () => {
       await api("/requests", "POST", {
@@ -1801,6 +1803,7 @@ export function App() {
         kind,
         roomId: activeRef.current?.id,
       });
+      setRequested((r) => new Set(r).add(`${targetId}:${kind}`));
       notify("Request sent. They decide whether to accept.", "wait");
     });
   const reconnect = (targetId: string) =>
@@ -2070,6 +2073,7 @@ export function App() {
             onInvite={openInvite}
             onCopyInvite={copyInvite}
             onRequest={request}
+            requested={requested}
             onModerate={moderation}
             onToggleBlock={toggleBlock}
             onNext={nextStranger}

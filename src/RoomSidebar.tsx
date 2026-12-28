@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -6,9 +6,11 @@ import {
   Copy,
   Flag,
   Link,
+  Search,
   Shield,
   Shuffle,
   UserCheck,
+  UserPlus,
   UserX,
   Video,
   Volume2,
@@ -49,6 +51,7 @@ export function RoomSidebar({
   onInvite,
   onCopyInvite,
   onRequest,
+  requested,
   onModerate,
   onToggleBlock,
   onNext,
@@ -74,6 +77,7 @@ export function RoomSidebar({
   onInvite: () => void;
   onCopyInvite: (url: string, input: HTMLInputElement | null) => void;
   onRequest: (id: string, kind: string) => void;
+  requested?: Set<string>;
   onModerate: (action: string, id?: string, reason?: string) => void;
   onToggleBlock: (id: string) => void;
   onNext?: () => void;
@@ -87,8 +91,29 @@ export function RoomSidebar({
   onGameMessage?: (text: string) => void;
 }) {
   const inviteLink = useRef<HTMLInputElement>(null);
+  const [memberQuery, setMemberQuery] = useState("");
+  useEffect(() => {
+    setMemberQuery("");
+  }, [room.id]);
   const pending = joinRequests.filter((r) => r.status === "PENDING");
   const decided = joinRequests.filter((r) => r.status !== "PENDING").slice(-3);
+  const sortedMembers = useMemo(() => {
+    return [...room.participants].sort((a, b) => {
+      const aSelf = a.id === user?.id ? 0 : 1;
+      const bSelf = b.id === user?.id ? 0 : 1;
+      if (aSelf !== bSelf) return aSelf - bSelf;
+      const aOnline = a.online ? 0 : 1;
+      const bOnline = b.online ? 0 : 1;
+      return aOnline - bOnline;
+    });
+  }, [room.participants, user?.id]);
+  const showMemberSearch = room.participants.length > 5;
+  const activeQuery = showMemberSearch ? memberQuery.trim() : "";
+  const visibleMembers = useMemo(() => {
+    if (!activeQuery) return sortedMembers;
+    const needle = activeQuery.toLowerCase();
+    return sortedMembers.filter((m) => m.name.toLowerCase().includes(needle));
+  }, [sortedMembers, activeQuery]);
   return (
     <>
       <div className="room-sidebar-heading">
@@ -178,55 +203,63 @@ export function RoomSidebar({
                   them — ignoring leaves them pending.
                 </p>
               )}
-              {pending.map((r) => (
-                <article key={r.id} className="join-request">
-                  <div>
-                    <span className="avatar">{r.displayName[0] || "?"}</span>
-                    <div className="member-identity">
-                      <strong>
-                        {r.displayName}
-                        {r.verified && (
-                          <Check size={13} aria-label="Verified" />
-                        )}
-                      </strong>
-                      <span className="member-presence">
-                        <Clock size={12} /> requested{" "}
-                        {new Date(r.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="join-request-actions">
-                    <button
-                      className="button small"
-                      disabled={busy}
-                      onClick={() => onRespondJoin?.(r.id, true)}
-                    >
-                      Accept
-                    </button>
-                    <button
-                      className="member-action"
-                      disabled={busy}
-                      onClick={() => onRespondJoin?.(r.id, false)}
-                    >
-                      Decline
-                    </button>
-                  </div>
-                  <label>
-                    <span>Reason for declining (optional, shown to them)</span>
-                    <input
-                      placeholder="e.g. Room is full right now"
-                      maxLength={300}
-                      value={rejectReasons[r.id] || ""}
-                      onChange={(e) =>
-                        onRejectReasonChange?.(r.id, e.target.value)
-                      }
-                    />
-                  </label>
-                </article>
-              ))}
+              {pending.length > 0 && (
+                <div className="join-queue-list">
+                  {pending.map((r) => (
+                    <article key={r.id} className="join-request">
+                      <div>
+                        <span className="avatar">
+                          {r.displayName[0] || "?"}
+                        </span>
+                        <div className="member-identity">
+                          <strong>
+                            {r.displayName}
+                            {r.verified && (
+                              <Check size={13} aria-label="Verified" />
+                            )}
+                          </strong>
+                          <span className="member-presence">
+                            <Clock size={12} /> requested{" "}
+                            {new Date(r.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="join-request-actions">
+                        <button
+                          className="button small"
+                          disabled={busy}
+                          onClick={() => onRespondJoin?.(r.id, true)}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          className="member-action"
+                          disabled={busy}
+                          onClick={() => onRespondJoin?.(r.id, false)}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                      <label>
+                        <span>
+                          Reason for declining (optional, shown to them)
+                        </span>
+                        <input
+                          placeholder="e.g. Room is full right now"
+                          maxLength={300}
+                          value={rejectReasons[r.id] || ""}
+                          onChange={(e) =>
+                            onRejectReasonChange?.(r.id, e.target.value)
+                          }
+                        />
+                      </label>
+                    </article>
+                  ))}
+                </div>
+              )}
               {decided.length > 0 && (
                 <details className="member-more-actions">
                   <summary>Recent decisions</summary>
@@ -257,159 +290,253 @@ export function RoomSidebar({
         <h3>
           Members <span>{room.participants.length}</span>
         </h3>
-        {room.participants.map((member) => {
-          const muted = Boolean(
-            member.mutedUntil && Date.parse(member.mutedUntil) > Date.now(),
-          );
-          const blocked = blocks.some((b) => b.id === member.id);
-          return (
-            <article
-              className="participant"
-              key={member.id}
-              aria-label={`Member ${member.name}`}
-            >
-              <div>
-                <PersonAvatar name={member.name} picture={member.picture} />
-                <div className="member-identity">
-                  <strong>
-                    {member.name}
-                    {member.id === user?.id && " (you)"}
-                    {member.verified && (
-                      <Check size={13} aria-label="Verified" />
-                    )}
-                  </strong>
-                  <span className="member-presence">
-                    <i className={member.online ? "online" : ""} />
-                    {member.online ? "Online" : "Away"}
-                  </span>
-                </div>
-              </div>
-              <div className="member-badges">
-                {member.id === room.creator_id && (
-                  <span className="host-badge">
-                    <Shield size={11} /> Host · moderator
-                  </span>
-                )}
-                {muted && <span className="muted-badge">Muted</span>}
-                {blocked && (
-                  <span className="blocked-badge">Blocked by you</span>
-                )}
-              </div>
-              {member.asl &&
-                !(room.type === "STRANGER" && member.id === user?.id) && (
-                  <p className="member-profile">
-                    {[
+        {showMemberSearch && (
+          <div className="room-members-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              value={memberQuery}
+              onChange={(e) => setMemberQuery(e.target.value)}
+              placeholder={`Filter ${room.participants.length} members…`}
+              aria-label="Filter members"
+            />
+            {memberQuery && (
+              <button
+                type="button"
+                className="icon-button room-members-clear"
+                aria-label="Clear member filter"
+                onClick={() => setMemberQuery("")}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        {activeQuery && visibleMembers.length > 0 && (
+          <p className="member-help room-members-status" role="status">
+            Showing {visibleMembers.length} of {room.participants.length}
+          </p>
+        )}
+        {visibleMembers.length ? (
+          <div className="room-members-list">
+            {visibleMembers.map((member) => {
+              const muted = Boolean(
+                member.mutedUntil && Date.parse(member.mutedUntil) > Date.now(),
+              );
+              const blocked = blocks.some((b) => b.id === member.id);
+              const showBadges =
+                member.id === room.creator_id || muted || blocked;
+              const aslText =
+                member.asl &&
+                !(room.type === "STRANGER" && member.id === user?.id)
+                  ? [
                       member.asl.age ? `Age ${member.asl.age}` : "",
                       member.asl.gender,
                       member.asl.region,
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                )}
-              {member.id !== user?.id && (
-                <>
-                  {(isOwner || room.type !== "STRANGER") && (
-                    <div className="participant-actions">
-                      {isOwner && (
-                        <button
-                          className={
-                            muted ? "member-action active" : "member-action"
-                          }
-                          disabled={busy}
-                          aria-label={`${muted ? "Unmute" : "Mute"} ${member.name}`}
-                          onClick={() =>
-                            onModerate(muted ? "UNMUTE" : "MUTE", member.id)
-                          }
-                        >
-                          {muted ? (
-                            <Volume2 size={16} />
-                          ) : (
-                            <VolumeX size={16} />
-                          )}
-                          {muted ? "Unmute" : "Mute for 30 min"}
-                        </button>
+                      .join(" · ")
+                  : "";
+              return (
+                <article
+                  className="participant"
+                  key={member.id}
+                  aria-label={`Member ${member.name}`}
+                >
+                  <div>
+                    <PersonAvatar name={member.name} picture={member.picture} />
+                    <div className="member-identity">
+                      <strong>
+                        {member.name}
+                        {member.id === user?.id && " (you)"}
+                        {member.verified && (
+                          <Check size={13} aria-label="Verified" />
+                        )}
+                      </strong>
+                      <span className="member-presence">
+                        <i className={member.online ? "online" : ""} />
+                        {member.online ? "Online" : "Away"}
+                      </span>
+                    </div>
+                  </div>
+                  {showBadges && (
+                    <div className="member-badges">
+                      {member.id === room.creator_id && (
+                        <span className="host-badge">
+                          <Shield size={11} /> Host · moderator
+                        </span>
                       )}
-                      {room.type !== "STRANGER" && (
-                        <button
-                          className={
-                            blocked ? "member-action active" : "member-action"
-                          }
-                          disabled={busy}
-                          aria-label={`${blocked ? "Unblock" : "Block"} ${member.name}`}
-                          onClick={() => onToggleBlock(member.id)}
-                        >
-                          {blocked ? (
-                            <UserCheck size={16} />
-                          ) : (
-                            <UserX size={16} />
-                          )}
-                          {blocked ? "Unblock" : "Block"}
-                        </button>
+                      {muted && <span className="muted-badge">Muted</span>}
+                      {blocked && (
+                        <span className="blocked-badge">Blocked by you</span>
                       )}
                     </div>
                   )}
-                  {muted && isOwner && (
-                    <p className="member-help">
-                      Cannot send messages until you unmute them or 30 minutes
-                      pass.
-                    </p>
-                  )}
-                  {blocked && (
-                    <p className="member-help">
-                      Their messages are hidden from you. Unblock to see them
-                      again.
-                    </p>
-                  )}
-                  {(isOwner ||
-                    (user?.verified && member.verified) ||
-                    ["PRIVATE", "CONTACT", "STRANGER"].includes(room.type)) && (
-                    <details className="member-more-actions">
-                      <summary>More actions</summary>
-                      {user?.verified && member.verified && (
-                        <>
-                          <button
-                            disabled={busy || blocked}
-                            onClick={() => onRequest(member.id, "PRIVATE")}
-                          >
-                            Request private chat
-                          </button>
-                          <button
-                            disabled={busy || blocked}
-                            onClick={() => onRequest(member.id, "CONTACT")}
-                          >
-                            Request to add contact
-                          </button>
-                        </>
+                  {aslText && <p className="member-profile">{aslText}</p>}
+                  {member.id !== user?.id && (
+                    <>
+                      {(isOwner || room.type !== "STRANGER") && (
+                        <div className="participant-actions">
+                          {isOwner && (
+                            <button
+                              className={
+                                muted ? "member-action active" : "member-action"
+                              }
+                              disabled={busy}
+                              aria-label={`${muted ? "Unmute" : "Mute"} ${member.name}`}
+                              title={
+                                muted ? "Unmute member" : "Mute for 30 minutes"
+                              }
+                              onClick={() =>
+                                onModerate(muted ? "UNMUTE" : "MUTE", member.id)
+                              }
+                            >
+                              {muted ? (
+                                <Volume2 size={14} />
+                              ) : (
+                                <VolumeX size={14} />
+                              )}
+                              {muted ? "Unmute" : "Mute"}
+                            </button>
+                          )}
+                          {["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
+                            room.type,
+                          ) && (
+                            <button
+                              className="member-action"
+                              disabled={
+                                busy ||
+                                blocked ||
+                                requested?.has(`${member.id}:CONTACT`) ||
+                                !user?.verified ||
+                                !member.verified
+                              }
+                              title={
+                                blocked
+                                  ? "Unblock them to add as a contact"
+                                  : requested?.has(`${member.id}:CONTACT`)
+                                    ? "Contact request already sent"
+                                    : user?.verified && member.verified
+                                      ? "Send a contact request"
+                                      : "Both of you need a verified email to add contacts"
+                              }
+                              aria-label={`Add ${member.name} as contact`}
+                              onClick={() => onRequest(member.id, "CONTACT")}
+                            >
+                              <UserPlus size={14} />
+                              {requested?.has(`${member.id}:CONTACT`)
+                                ? "Requested"
+                                : "Add"}
+                            </button>
+                          )}
+                          {room.type !== "STRANGER" && (
+                            <button
+                              className={
+                                blocked
+                                  ? "member-action active"
+                                  : "member-action"
+                              }
+                              disabled={busy}
+                              aria-label={`${blocked ? "Unblock" : "Block"} ${member.name}`}
+                              onClick={() => onToggleBlock(member.id)}
+                            >
+                              {blocked ? (
+                                <UserCheck size={14} />
+                              ) : (
+                                <UserX size={14} />
+                              )}
+                              {blocked ? "Unblock" : "Block"}
+                            </button>
+                          )}
+                        </div>
                       )}
-                      {["PRIVATE", "CONTACT", "STRANGER"].includes(
+                      {["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
                         room.type,
-                      ) && (
-                        <button
-                          disabled={busy || blocked}
-                          onClick={() => onVideoInvite(member.id)}
-                        >
-                          <Video size={15} /> Invite to video call
-                        </button>
+                      ) &&
+                        (!user?.verified || !member.verified) && (
+                          <p className="member-help">
+                            {user?.verified
+                              ? "They haven't verified their email yet, so they can't be added."
+                              : "Verify your email to add contacts."}
+                          </p>
+                        )}
+                      {muted && isOwner && (
+                        <p className="member-help">
+                          Cannot send messages until you unmute them or 30
+                          minutes pass.
+                        </p>
                       )}
-                      {isOwner && (
-                        <button
-                          className="danger"
-                          disabled={busy}
-                          onClick={() => onModerate("REMOVE", member.id)}
-                        >
-                          Remove from room
-                        </button>
+                      {blocked && (
+                        <p className="member-help">
+                          Their messages are hidden from you. Unblock to see
+                          them again.
+                        </p>
                       )}
-                    </details>
+                      {(isOwner ||
+                        (user?.verified && member.verified) ||
+                        ["PRIVATE", "CONTACT", "STRANGER"].includes(
+                          room.type,
+                        )) && (
+                        <details className="member-more-actions">
+                          <summary>More actions</summary>
+                          {user?.verified && member.verified && (
+                            <>
+                              <button
+                                disabled={busy || blocked}
+                                onClick={() => onRequest(member.id, "PRIVATE")}
+                              >
+                                Request private chat
+                              </button>
+                              {!["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
+                                room.type,
+                              ) && (
+                                <button
+                                  disabled={busy || blocked}
+                                  onClick={() =>
+                                    onRequest(member.id, "CONTACT")
+                                  }
+                                >
+                                  Request to add contact
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {["PRIVATE", "CONTACT", "STRANGER"].includes(
+                            room.type,
+                          ) && (
+                            <button
+                              disabled={busy || blocked}
+                              onClick={() => onVideoInvite(member.id)}
+                            >
+                              <Video size={15} /> Invite to video call
+                            </button>
+                          )}
+                          {isOwner && (
+                            <button
+                              className="danger"
+                              disabled={busy}
+                              onClick={() => onModerate("REMOVE", member.id)}
+                            >
+                              Remove from room
+                            </button>
+                          )}
+                        </details>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </article>
-          );
-        })}
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="member-help room-members-status" role="status">
+            No members match “{activeQuery}”.
+          </p>
+        )}
         {room.participants.length >= 100 && (
-          <p className="muted">Showing the first 100 members.</p>
+          <p className="muted room-members-cap">
+            Showing the first 100 members.
+          </p>
         )}
       </section>
       {isOwner && (
