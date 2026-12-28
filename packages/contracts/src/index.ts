@@ -188,6 +188,7 @@ export interface Message {
     text: string;
   } | null;
   attachmentId: string | null;
+  attachmentMime?: string | null;
   reactions: Record<string, string[]>;
   readBy?: string[];
 }

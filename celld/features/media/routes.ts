@@ -321,10 +321,17 @@ export function mediaRoutes(app: Hono<HttpEnv>) {
       object = await c.env.MEDIA.get(a.object_key);
     requireThat(object, 404, "Attachment unavailable");
     unwrap(await r.room.authorize(actor(c)));
+    // Raster images render in the chat; everything else stays a forced download.
+    const image = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+    ].includes(a.mime);
     return new Response(object.body, {
       headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(a.name)}`,
+        "Content-Type": image ? a.mime : "application/octet-stream",
+        "Content-Disposition": `${image ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(a.name)}`,
         "Content-Length": String(object.size),
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",

@@ -127,6 +127,20 @@ async function makeEligible(chat: Chat) {
 }
 
 describe("FR-12 quick-chat disclosure", () => {
+  it("locks quick-chat pictures until the profile card is shown", async () => {
+    const chat = await quickChat(),
+      init = () =>
+        chat.room.command(chat.a.actor, "attachment.init", {
+          name: "photo.jpg",
+          mime: "image/jpeg",
+          size: 10,
+        });
+    expect((await init()).ok).toBe(false);
+    await send(chat, chat.a, 5);
+    await send(chat, chat.b, 5);
+    await snapshot(chat);
+    expect((await init()).ok).toBe(true);
+  });
   it("replaces Stranger with each person's name after ASL unlocks, regardless of visibility", async () => {
     const chat = await quickChat();
     await setProfile(chat.f, chat.a.actor, "public");

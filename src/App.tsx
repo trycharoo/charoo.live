@@ -1704,7 +1704,10 @@ export function App() {
       await api(`/media/${init.id}/complete`, "POST", {});
       await submitMessage({
         clientMessageId: randomUUID(),
-        text: `Attachment: ${file.name}`,
+        // Images render inline, so the text only shows in previews and notifications.
+        text: file.type.startsWith("image/")
+          ? "📷 Photo"
+          : `Attachment: ${file.name}`,
         attachmentId: init.id,
       });
     });
@@ -2024,6 +2027,8 @@ export function App() {
   const isMuted = Boolean(
     active?.mutedUntil && Date.parse(active.mutedUntil) > Date.now(),
   );
+  // Quick chat: pictures unlock with the profile card (server enforces too).
+  const picturesLocked = active?.type === "STRANGER" && !active.asl_revealed;
   useEffect(() => {
     if (!active) return;
     const deadlines = [
@@ -3433,27 +3438,43 @@ export function App() {
                             </span>
                           </div>
                         )}
-                        {m.text}
-                        {m.attachmentId && (
-                          <button
-                            className="text-button"
-                            onClick={() =>
-                              act(async () => {
-                                const r = await api(
-                                  `/media/${m.attachmentId}/download`,
-                                );
-                                window.open(
-                                  r.url,
-                                  "_blank",
-                                  "noopener,noreferrer",
-                                );
-                              })
-                            }
+                        {m.attachmentMime?.startsWith("image/") ? (
+                          <a
+                            className="message-image"
+                            href={`/api/media/${m.attachmentId}/content`}
+                            target="_blank"
+                            rel="noopener noreferrer"
                           >
-                            <Download size={15} />
-                            Download attachment
-                          </button>
+                            <img
+                              src={`/api/media/${m.attachmentId}/content`}
+                              alt={`Picture from ${m.name}`}
+                              loading="lazy"
+                            />
+                          </a>
+                        ) : (
+                          m.text
                         )}
+                        {m.attachmentId &&
+                          !m.attachmentMime?.startsWith("image/") && (
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                act(async () => {
+                                  const r = await api(
+                                    `/media/${m.attachmentId}/download`,
+                                  );
+                                  window.open(
+                                    r.url,
+                                    "_blank",
+                                    "noopener,noreferrer",
+                                  );
+                                })
+                              }
+                            >
+                              <Download size={15} />
+                              Download attachment
+                            </button>
+                          )}
                       </div>
                       <div className="message-tools">
                         {m.senderId === user?.id && (
@@ -3592,17 +3613,20 @@ export function App() {
                   <div className="composer-row">
                     <label
                       className="icon-button attachment"
+                      aria-disabled={isMuted || picturesLocked}
                       title={
                         isMuted
                           ? "Pictures are disabled while muted"
-                          : "Send a picture"
+                          : picturesLocked
+                            ? "Keep chatting — pictures unlock once your profiles are shown"
+                            : "Send a picture"
                       }
                     >
                       <Paperclip size={20} />
                       <input
                         type="file"
                         aria-label="Send a picture"
-                        disabled={isMuted}
+                        disabled={isMuted || picturesLocked}
                         accept="image/*"
                         capture="environment"
                         onChange={(e) => {
