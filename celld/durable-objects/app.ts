@@ -1053,6 +1053,11 @@ export class AppCoordinator extends DurableObject<Env> {
         ]);
         await this.ctx.storage.setAlarm(Date.now() + 1000);
         await this.deliverInternal(op);
+        // Hide both from "Online now" right away; heartbeats keep it so (AD-02).
+        const discovery = env.DISCOVERY.getByName("charoo");
+        await Promise.all([discovery.gone(a), discovery.gone(b)]).catch(
+          () => {},
+        );
         return { roomId: id };
       }),
     );

@@ -1971,6 +1971,11 @@ export function App() {
       const blocked = blocks.some((b) => b.id === targetId);
       if (blocked) await api(`/blocks/${targetId}`, "DELETE");
       else await api("/blocks", "POST", { targetId });
+      // Blocking a quick-chat partner ends that chat and finds someone new.
+      if (!blocked && activeRef.current?.type === "STRANGER") {
+        notify("Blocked. You won't be matched again.");
+        return nextStranger();
+      }
       await loadSocial();
       notify(
         blocked

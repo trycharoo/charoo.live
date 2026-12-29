@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fixture } from "./runtime";
 import { app } from "../celld/http/app";
+import { unwrap } from "../celld/shared/errors";
 
 const origin = "http://localhost:5173";
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -70,6 +71,31 @@ describe("Online users SSE", () => {
       const pending = next();
       await vi.advanceTimersByTimeAsync(3000);
       expect((await pending).users.map((u) => u.displayName)).toEqual([a.name]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps people in an open quick chat off the list", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      const f = await fixture(),
+        a = await f.guest(),
+        b = await f.guest(),
+        c = await f.guest(),
+        matcher = f.matcher.getByName("charoo");
+      for (const u of [a, b, c]) await presence(f, u);
+      const next = await open(f, c);
+      expect((await next()).count).toBe(3);
+      await matcher.match(a.actor);
+      expect(unwrap(await matcher.match(b.actor))).toHaveProperty("roomId");
+      const pending = next();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await pending).users.map((u) => u.displayName)).toEqual([c.name]);
+      // Heartbeats during the chat do not put them back.
+      await presence(f, a);
+      const again = await open(f, c);
+      expect((await again()).count).toBe(1);
     } finally {
       vi.useRealTimers();
     }
