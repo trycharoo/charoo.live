@@ -168,10 +168,12 @@ describe("Worker provider adapters", () => {
     ).toEqual({ suggestion: "Hello, friend!" });
     expect(JSON.stringify(request)).not.toContain("Private history content");
   });
-  it("requires call consent and durably retries provider termination", async () => {
+  // Video calls are private-room only: build a quick chat, then a private
+  // room through a free reconnect, with LiveKit configured.
+  async function privateCallRoom() {
     const f = await fixture(),
-      a = await f.guest(),
-      b = await f.guest(),
+      a = await f.guest(true),
+      b = await f.guest(true),
       matcher = f.matcher.getByName("charoo");
     await matcher.match(a.actor);
     const matched = unwrap(await matcher.match(b.actor));
@@ -189,12 +191,95 @@ describe("Worker provider adapters", () => {
       LIVEKIT_API_KEY: "key",
       LIVEKIT_API_SECRET: "fixture-livekit-secret",
     });
-    const room = roomStub(f.env, matched.roomId),
-      call = unwrap(
+    // No video in quick chat.
+    expect(
+      await roomStub(f.env, matched.roomId).command(a.actor, "call.create", {
+        targetId: b.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 403 });
+    unwrap(
+      await roomStub(f.env, matched.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    const { roomId } = unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: true,
+      }),
+    );
+    return { f, a, b, roomId, room: roomStub(f.env, roomId) };
+  }
+  it("stops ringing after 45 seconds, tells the caller, and allows a new call", async () => {
+    const { f, a, b, roomId, room } = await privateCallRoom();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}")),
+    );
+    const call = unwrap(
+      await room.command(a.actor, "call.create", { targetId: b.actor.userId }),
+    );
+    // Still ringing at 44 s, so a second invitation is a duplicate.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => start + 44000);
+    try {
+      expect(
+        await room.command(a.actor, "call.create", {
+          targetId: b.actor.userId,
+        }),
+      ).toMatchObject({ ok: false, status: 409 });
+      clock.mockImplementation(() => start + 46000);
+      await room.sweep();
+      const state = f.rooms.states.get(`charoo:${roomId}`)!;
+      const stored = JSON.parse(
+        state.database
+          .prepare("SELECT data FROM charoo_calls WHERE id=?")
+          .get(call.id)!.data as string,
+      );
+      expect(stored).toMatchObject({ state: "ENDED", end_reason: "missed" });
+      const event = state.database
+        .prepare(
+          "SELECT payload FROM charoo_outbox WHERE kind='event' AND payload LIKE '%missed%'",
+        )
+        .get();
+      expect(event).toBeTruthy();
+      expect(unwrap(await room.command(b.actor, "call.list"))).toEqual([]);
+      const again = unwrap(
         await room.command(a.actor, "call.create", {
           targetId: b.actor.userId,
         }),
       );
+      unwrap(
+        await room.command(b.actor, "call.respond", {
+          id: again.id,
+          accept: false,
+        }),
+      );
+      expect(
+        JSON.parse(
+          state.database
+            .prepare("SELECT data FROM charoo_calls WHERE id=?")
+            .get(again.id)!.data as string,
+        ),
+      ).toMatchObject({ state: "ENDED", end_reason: "declined" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("requires call consent and durably retries provider termination", async () => {
+    const { f, a, b, roomId, room } = await privateCallRoom();
+    const call = unwrap(
+      await room.command(a.actor, "call.create", {
+        targetId: b.actor.userId,
+      }),
+    );
     expect(
       await room.command(a.actor, "call.token", { id: call.id }),
     ).toMatchObject({ ok: false });
@@ -225,7 +310,7 @@ describe("Worker provider adapters", () => {
       300,
     );
     unwrap(await room.command(a.actor, "call.end", { id: call.id }));
-    const state = f.rooms.states.get(`charoo:${matched.roomId}`)!;
+    const state = f.rooms.states.get(`charoo:${roomId}`)!;
     const outbox = state.database
       .prepare("SELECT id FROM charoo_outbox WHERE kind='call.end'")
       .get()!;
