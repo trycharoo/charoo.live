@@ -6864,6 +6864,32 @@ dialog .legal-consent input {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.quick-chat-disclosure .stranger-profile-main {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.quick-chat-disclosure .stranger-profile-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.quick-chat-disclosure .stranger-profile-add .button {
+  gap: 6px;
+  min-height: 40px;
+}
+.quick-chat-disclosure .stranger-profile-add .member-help {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .quick-chat-disclosure .stranger-profile-add .button {
+    min-height: 44px;
+  }
+}
 .quick-chat-disclosure .stranger-profile-fields > div {
   display: grid;
   gap: 2px;

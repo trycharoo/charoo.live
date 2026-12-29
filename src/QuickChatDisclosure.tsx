@@ -1,4 +1,4 @@
-import { Eye, ImageOff } from "lucide-react";
+import { Eye, ImageOff, UserPlus } from "lucide-react";
 import { PresetAvatar, isPresetAvatar } from "./PresetAvatar";
 
 export interface PictureSharing {
@@ -27,8 +27,16 @@ export function QuickChatDisclosure({
   aslRevealed,
   participants,
   sharing,
+  add,
 }: {
   userId: string;
+  // Omitted when the peer is blocked; hint explains a disabled button.
+  add?: {
+    requested: boolean;
+    disabled: boolean;
+    hint?: string;
+    onClick: () => void;
+  };
   aslRevealed: boolean;
   participants: {
     id: string;
@@ -65,14 +73,31 @@ export function QuickChatDisclosure({
     <div className="quick-chat-disclosure" aria-label="Quick chat sharing">
       <section className="stranger-profile-card" aria-label="Their profile">
         {rows.length > 0 && (
-          <dl className="stranger-profile-fields">
-            {rows.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}:</dt>
-                <dd>{value}</dd>
+          <div className="stranger-profile-main">
+            <dl className="stranger-profile-fields">
+              {rows.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}:</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {/* Adding unlocks with the picture reveal (ten messages each). */}
+            {add && sharing?.eligible && (
+              <div className="stranger-profile-add">
+                <button
+                  className="button small"
+                  disabled={add.disabled || add.requested}
+                  aria-label={`Add ${peerName} as contact`}
+                  onClick={add.onClick}
+                >
+                  <UserPlus size={16} aria-hidden="true" />
+                  {add.requested ? "Requested" : "Add contact"}
+                </button>
+                {add.hint && <p className="member-help">{add.hint}</p>}
               </div>
-            ))}
-          </dl>
+            )}
+          </div>
         )}
         <figure className="shared-profile-picture">
           {sharedPicture ? (

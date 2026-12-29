@@ -113,6 +113,89 @@ test("a keep-chatting hint replaces the progress bar and ASL appears after both 
   ).toHaveCount(0);
 });
 
+test("at the profile reveal quick chat offers no Add and no video call yet", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const room = snapshot({ count: 5 });
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  await openQuickChat(page);
+  await expect(page.getByLabel("Their profile", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /as contact$/ })).toHaveCount(
+    0,
+  );
+  await page.locator("details.member-more-actions summary").first().click();
+  await expect(
+    page.getByRole("button", { name: "Request private chat" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Invite to video call/ }),
+  ).toHaveCount(0);
+});
+
+test("quick chat adds a contact from the profile card, not the sidebar dropdown", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const room = snapshot({ count: 10 });
+  room.participants[1].name = "Alex Rivera";
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  const sent: unknown[] = [];
+  await page.route("**/api/requests", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { id: "request-1" } });
+  });
+  await openQuickChat(page);
+  const card = page.getByLabel("Their profile", { exact: true });
+  const add = card.getByRole("button", { name: "Add Alex Rivera as contact" });
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveText("Add contact");
+  // The sidebar dropdown no longer duplicates it in quick chat.
+  await page.locator("details.member-more-actions summary").first().click();
+  await expect(
+    page.getByRole("button", { name: "Request to add contact" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Request private chat" }),
+  ).toBeVisible();
+  await add.click();
+  await expect(add).toHaveText("Requested");
+  await expect(add).toBeDisabled();
+  expect(sent).toEqual([
+    { targetId: visualIds.peer, kind: "CONTACT", roomId: room.id },
+  ]);
+});
+
+test("the profile card Add is disabled with a hint when the peer is unverified", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const room = snapshot({ count: 10 });
+  room.participants[1].verified = false;
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  await openQuickChat(page);
+  const card = page.getByLabel("Their profile", { exact: true });
+  await expect(
+    card.getByRole("button", { name: "Add Stranger as contact" }),
+  ).toBeDisabled();
+  await expect(card).toContainText(
+    "They haven't verified their email yet, so they can't be added.",
+  );
+});
+
 test("a sent message is reconciled in its room after navigating away", async ({
   page,
   context,

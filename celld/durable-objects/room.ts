@@ -399,9 +399,18 @@ export class Room extends DurableObject<Env> {
       return r;
     });
   }
-  async hasParticipant(id: string) {
+  // Quick chat stays anonymous until FR-12 milestones: a private-chat request
+  // needs the profile reveal (5 each), a contact request the picture reveal (10 each).
+  async hasParticipant(id: string, kind?: "CONTACT" | "PRIVATE") {
     return result(() => {
       this.membership(id);
+      requireThat(
+        !kind ||
+          this.meta().type !== "STRANGER" ||
+          this.disclosureEligible(kind === "CONTACT" ? 10 : 5),
+        403,
+        "Keep chatting to unlock this",
+      );
       return true;
     });
   }

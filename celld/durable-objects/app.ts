@@ -535,7 +535,12 @@ export class AppCoordinator extends DurableObject<Env> {
             } else {
               requireThat(b.roomId, 400, "A shared conversation is required");
               unwrap(await roomStub(env, b.roomId).authorize(actor!, false));
-              unwrap(await roomStub(env, b.roomId).hasParticipant(target.id));
+              unwrap(
+                await roomStub(env, b.roomId).hasParticipant(
+                  target.id,
+                  b.kind as "CONTACT" | "PRIVATE",
+                ),
+              );
             }
             await run(
               env,

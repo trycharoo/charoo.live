@@ -3435,6 +3435,21 @@ export function App() {
                     aslRevealed={Boolean(active.asl_revealed)}
                     participants={active.participants || []}
                     sharing={active.pictureSharing}
+                    add={
+                      peers[0] && !blocks.some((b) => b.id === peers[0].id)
+                        ? {
+                            requested: requested.has(`${peers[0].id}:CONTACT`),
+                            disabled:
+                              busy || !user.verified || !peers[0].verified,
+                            hint: !user.verified
+                              ? "Verify your email to add contacts."
+                              : !peers[0].verified
+                                ? "They haven't verified their email yet, so they can't be added."
+                                : undefined,
+                            onClick: () => request(peers[0].id, "CONTACT"),
+                          }
+                        : undefined
+                    }
                   />
                 )}
                 {active.type === "STRANGER" &&

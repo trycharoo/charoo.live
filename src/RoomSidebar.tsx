@@ -67,6 +67,7 @@ export function RoomSidebar({
   room: Room & {
     participants: Member[];
     pendingJoinCount?: number;
+    asl_revealed?: boolean;
   };
   user: User | null;
   isOwner: boolean;
@@ -473,37 +474,43 @@ export function RoomSidebar({
                         </p>
                       )}
                       {(isOwner ||
-                        (user?.verified && member.verified) ||
-                        ["PRIVATE", "CONTACT", "STRANGER"].includes(
-                          room.type,
-                        )) && (
+                        (user?.verified &&
+                          member.verified &&
+                          (room.type !== "STRANGER" || room.asl_revealed)) ||
+                        ["PRIVATE", "CONTACT"].includes(room.type)) && (
                         <details className="member-more-actions">
                           <summary>More actions</summary>
-                          {user?.verified && member.verified && (
-                            <>
-                              <button
-                                disabled={busy || blocked}
-                                onClick={() => onRequest(member.id, "PRIVATE")}
-                              >
-                                Request private chat
-                              </button>
-                              {!["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
-                                room.type,
-                              ) && (
+                          {user?.verified &&
+                            member.verified &&
+                            (room.type !== "STRANGER" || room.asl_revealed) && (
+                              <>
                                 <button
                                   disabled={busy || blocked}
                                   onClick={() =>
-                                    onRequest(member.id, "CONTACT")
+                                    onRequest(member.id, "PRIVATE")
                                   }
                                 >
-                                  Request to add contact
+                                  Request private chat
                                 </button>
-                              )}
-                            </>
-                          )}
-                          {["PRIVATE", "CONTACT", "STRANGER"].includes(
-                            room.type,
-                          ) && (
+                                {/* Quick chat adds from the profile card instead. */}
+                                {![
+                                  "SHARED_GROUP",
+                                  "AVAILABLE_TONIGHT",
+                                  "STRANGER",
+                                ].includes(room.type) && (
+                                  <button
+                                    disabled={busy || blocked}
+                                    onClick={() =>
+                                      onRequest(member.id, "CONTACT")
+                                    }
+                                  >
+                                    Request to add contact
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          {/* No video calls in quick chat. */}
+                          {["PRIVATE", "CONTACT"].includes(room.type) && (
                             <button
                               disabled={busy || blocked}
                               onClick={() => onVideoInvite(member.id)}
