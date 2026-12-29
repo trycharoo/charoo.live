@@ -45,9 +45,11 @@ test("Next leaves the current random chat and queues a new match", async ({
   await page.getByRole("button", { name: "Find a conversation" }).click();
   await page.getByRole("button", { name: "Start quick chat" }).click();
   await expect(page.locator(".chat")).toBeVisible();
+  // Quick chat has no host role, but a stranger can be blocked.
+  await expect(page.getByText("Host · moderator")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Block Milo Hart", exact: true }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await page.locator(".room-leave-button").click();
   await expect(
     page.getByRole("heading", { name: "Finding a conversation…", exact: true }),
@@ -426,4 +428,67 @@ test("the sender sees a pending reconnect and can cancel it", async ({
     .click();
   await expect(sent).toHaveCount(0);
   expect(cancelled).toBe(true);
+});
+
+test("blocking a quick-chat partner ends the chat and searches again", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const operations: string[] = [];
+  let matches = 0;
+  await page.route("**/api/match", (route) => {
+    operations.push("match");
+    return route.fulfill({
+      json: ++matches === 1 ? { roomId: visualIds.group } : { queued: true },
+    });
+  });
+  await page.route("**/api/blocks", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    operations.push("block");
+    expect(route.request().postDataJSON()).toEqual({
+      targetId: visualIds.peer,
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/rooms/${visualIds.group}/leave`, (route) => {
+    operations.push("leave");
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/rooms/${visualIds.group}`, (route) =>
+    route.fulfill({
+      json: {
+        id: visualIds.group,
+        type: "STRANGER",
+        title: "Random conversation",
+        description: "",
+        state: "OPEN",
+        creator_id: visualIds.peer,
+        online: 2,
+        slow_mode: 0,
+        asl_revealed: false,
+        participants: [
+          { id: visualIds.user, name: "Cora Lane", verified: true },
+          { id: visualIds.peer, name: "Milo Hart", verified: true },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name: "Quick chat", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Find a conversation" }).click();
+  await page.getByRole("button", { name: "Start quick chat" }).click();
+  await expect(page.locator(".chat")).toBeVisible();
+  await expect(page.getByText("Host · moderator")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Block Milo Hart", exact: true })
+    .click();
+  await expect(
+    page.getByText("Blocked. You won't be matched again."),
+  ).toBeVisible();
+  await expect(page.locator(".chat")).toHaveCount(0);
+  expect(operations).toEqual(["match", "block", "leave", "match"]);
 });

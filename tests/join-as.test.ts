@@ -1,6 +1,6 @@
 // Group-room "Join as" personas and the contacts profile list.
 import { describe, expect, it } from "vitest";
-import { fixture } from "./runtime";
+import { fixture, qualifyQuickChat } from "./runtime";
 import { app } from "../celld/http/app";
 import { roomStub } from "../celld/shared/data";
 import { unwrap } from "../celld/shared/errors";
@@ -162,6 +162,7 @@ describe("Contacts list", () => {
     await matcher.match(a.actor);
     const match = unwrap(await matcher.match(b.actor));
     if (!("roomId" in match)) throw new Error("Expected match");
+    qualifyQuickChat(f, match.roomId, 10);
     const req = unwrap(
       await f.app.command(a.actor, "social.create", {
         kind: "CONTACT",

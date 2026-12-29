@@ -42,6 +42,28 @@ async function group(
   expect(res.status()).toBe(201);
   return res.json();
 }
+// A shared group both users belong to (host approves the link join).
+async function sharedRoom(
+  host: Awaited<ReturnType<typeof identity>>,
+  guest: Awaited<ReturnType<typeof identity>>,
+) {
+  const r = await group(host, "Native shared room");
+  const token = new URL(r.shareUrl).hash.slice(6);
+  expect((await guest.api("/shared/join", "POST", { token })).status()).toBe(
+    200,
+  );
+  const queue = await (await host.api(`/rooms/${r.id}/join-requests`)).json();
+  expect(
+    (
+      await host.api(
+        `/rooms/${r.id}/join-requests/${queue[0].id}/respond`,
+        "POST",
+        { accept: true },
+      )
+    ).status(),
+  ).toBe(200);
+  return r.id as string;
+}
 test("production assets, room sockets, REST writes and unauthorized socket activity", async ({
   browser,
 }) => {
@@ -323,11 +345,21 @@ test("concurrent room limits, matching, cancellation and contact acceptance", as
     );
     const matched = await (await b.api("/match", "POST", {})).json();
     expect(matched.roomId).toBeTruthy();
+    // Quick chat stays anonymous: no contact request before the picture reveal.
+    expect(
+      (
+        await a.api("/requests", "POST", {
+          kind: "CONTACT",
+          targetId: b.session.user.id,
+          roomId: matched.roomId,
+        })
+      ).status(),
+    ).toBe(403);
     const request = await (
       await a.api("/requests", "POST", {
         kind: "CONTACT",
         targetId: b.session.user.id,
-        roomId: matched.roomId,
+        roomId: await sharedRoom(a, b),
       })
     ).json();
     const accepted = await Promise.all(
@@ -460,8 +492,29 @@ test("call consent, AI privacy, reports, audited evidence and staff permissions"
     expect(JSON.stringify(state.ai)).not.toContain(
       "Private message for evidence",
     );
+    // No video in quick chat; calls run in a private room.
+    expect(
+      (
+        await a.api("/calls", "POST", { roomId, targetId: b.session.user.id })
+      ).status(),
+    ).toBe(403);
+    const invite = await (
+      await a.api("/requests", "POST", {
+        kind: "PRIVATE",
+        targetId: b.session.user.id,
+        roomId: await sharedRoom(a, b),
+      })
+    ).json();
+    const privateRoom = (
+      await (
+        await b.api(`/requests/${invite.id}/respond`, "POST", { accept: true })
+      ).json()
+    ).roomId;
     const call = await (
-      await a.api("/calls", "POST", { roomId, targetId: b.session.user.id })
+      await a.api("/calls", "POST", {
+        roomId: privateRoom,
+        targetId: b.session.user.id,
+      })
     ).json();
     expect((await a.api(`/calls/${call.id}/token`, "POST", {})).status()).toBe(
       403,

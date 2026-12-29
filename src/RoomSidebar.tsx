@@ -67,6 +67,7 @@ export function RoomSidebar({
   room: Room & {
     participants: Member[];
     pendingJoinCount?: number;
+    asl_revealed?: boolean;
   };
   user: User | null;
   isOwner: boolean;
@@ -324,8 +325,11 @@ export function RoomSidebar({
                 member.mutedUntil && Date.parse(member.mutedUntil) > Date.now(),
               );
               const blocked = blocks.some((b) => b.id === member.id);
-              const showBadges =
-                member.id === room.creator_id || muted || blocked;
+              // 1:1 rooms (quick chat, private, contact) record a creator but have no host role.
+              const host =
+                member.id === room.creator_id &&
+                !["STRANGER", "PRIVATE", "CONTACT"].includes(room.type);
+              const showBadges = host || muted || blocked;
               const aslText =
                 member.asl &&
                 !(room.type === "STRANGER" && member.id === user?.id)
@@ -361,7 +365,7 @@ export function RoomSidebar({
                   </div>
                   {showBadges && (
                     <div className="member-badges">
-                      {member.id === room.creator_id && (
+                      {host && (
                         <span className="host-badge">
                           <Shield size={11} /> Host · moderator
                         </span>
@@ -375,81 +379,75 @@ export function RoomSidebar({
                   {aslText && <p className="member-profile">{aslText}</p>}
                   {member.id !== user?.id && (
                     <>
-                      {(isOwner || room.type !== "STRANGER") && (
-                        <div className="participant-actions">
-                          {isOwner && (
-                            <button
-                              className={
-                                muted ? "member-action active" : "member-action"
-                              }
-                              disabled={busy}
-                              aria-label={`${muted ? "Unmute" : "Mute"} ${member.name}`}
-                              title={
-                                muted ? "Unmute member" : "Mute for 30 minutes"
-                              }
-                              onClick={() =>
-                                onModerate(muted ? "UNMUTE" : "MUTE", member.id)
-                              }
-                            >
-                              {muted ? (
-                                <Volume2 size={14} />
-                              ) : (
-                                <VolumeX size={14} />
-                              )}
-                              {muted ? "Unmute" : "Mute"}
-                            </button>
+                      <div className="participant-actions">
+                        {isOwner && (
+                          <button
+                            className={
+                              muted ? "member-action active" : "member-action"
+                            }
+                            disabled={busy}
+                            aria-label={`${muted ? "Unmute" : "Mute"} ${member.name}`}
+                            title={
+                              muted ? "Unmute member" : "Mute for 30 minutes"
+                            }
+                            onClick={() =>
+                              onModerate(muted ? "UNMUTE" : "MUTE", member.id)
+                            }
+                          >
+                            {muted ? (
+                              <Volume2 size={14} />
+                            ) : (
+                              <VolumeX size={14} />
+                            )}
+                            {muted ? "Unmute" : "Mute"}
+                          </button>
+                        )}
+                        {["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
+                          room.type,
+                        ) && (
+                          <button
+                            className="member-action"
+                            disabled={
+                              busy ||
+                              blocked ||
+                              requested?.has(`${member.id}:CONTACT`) ||
+                              !user?.verified ||
+                              !member.verified
+                            }
+                            title={
+                              blocked
+                                ? "Unblock them to add as a contact"
+                                : requested?.has(`${member.id}:CONTACT`)
+                                  ? "Contact request already sent"
+                                  : user?.verified && member.verified
+                                    ? "Send a contact request"
+                                    : "Both of you need a verified email to add contacts"
+                            }
+                            aria-label={`Add ${member.name} as contact`}
+                            onClick={() => onRequest(member.id, "CONTACT")}
+                          >
+                            <UserPlus size={14} />
+                            {requested?.has(`${member.id}:CONTACT`)
+                              ? "Requested"
+                              : "Add"}
+                          </button>
+                        )}
+                        <button
+                          className={
+                            blocked ? "member-action active" : "member-action"
+                          }
+                          disabled={busy}
+                          aria-label={`${blocked ? "Unblock" : "Block"} ${member.name}`}
+                          onClick={() => onToggleBlock(member.id)}
+                        >
+                          {blocked ? (
+                            <UserCheck size={14} />
+                          ) : (
+                            <UserX size={14} />
                           )}
-                          {["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
-                            room.type,
-                          ) && (
-                            <button
-                              className="member-action"
-                              disabled={
-                                busy ||
-                                blocked ||
-                                requested?.has(`${member.id}:CONTACT`) ||
-                                !user?.verified ||
-                                !member.verified
-                              }
-                              title={
-                                blocked
-                                  ? "Unblock them to add as a contact"
-                                  : requested?.has(`${member.id}:CONTACT`)
-                                    ? "Contact request already sent"
-                                    : user?.verified && member.verified
-                                      ? "Send a contact request"
-                                      : "Both of you need a verified email to add contacts"
-                              }
-                              aria-label={`Add ${member.name} as contact`}
-                              onClick={() => onRequest(member.id, "CONTACT")}
-                            >
-                              <UserPlus size={14} />
-                              {requested?.has(`${member.id}:CONTACT`)
-                                ? "Requested"
-                                : "Add"}
-                            </button>
-                          )}
-                          {room.type !== "STRANGER" && (
-                            <button
-                              className={
-                                blocked
-                                  ? "member-action active"
-                                  : "member-action"
-                              }
-                              disabled={busy}
-                              aria-label={`${blocked ? "Unblock" : "Block"} ${member.name}`}
-                              onClick={() => onToggleBlock(member.id)}
-                            >
-                              {blocked ? (
-                                <UserCheck size={14} />
-                              ) : (
-                                <UserX size={14} />
-                              )}
-                              {blocked ? "Unblock" : "Block"}
-                            </button>
-                          )}
-                        </div>
-                      )}
+                          {blocked ? "Unblock" : "Block"}
+                        </button>
+                      </div>
                       {["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
                         room.type,
                       ) &&
@@ -473,37 +471,43 @@ export function RoomSidebar({
                         </p>
                       )}
                       {(isOwner ||
-                        (user?.verified && member.verified) ||
-                        ["PRIVATE", "CONTACT", "STRANGER"].includes(
-                          room.type,
-                        )) && (
+                        (user?.verified &&
+                          member.verified &&
+                          (room.type !== "STRANGER" || room.asl_revealed)) ||
+                        ["PRIVATE", "CONTACT"].includes(room.type)) && (
                         <details className="member-more-actions">
                           <summary>More actions</summary>
-                          {user?.verified && member.verified && (
-                            <>
-                              <button
-                                disabled={busy || blocked}
-                                onClick={() => onRequest(member.id, "PRIVATE")}
-                              >
-                                Request private chat
-                              </button>
-                              {!["SHARED_GROUP", "AVAILABLE_TONIGHT"].includes(
-                                room.type,
-                              ) && (
+                          {user?.verified &&
+                            member.verified &&
+                            (room.type !== "STRANGER" || room.asl_revealed) && (
+                              <>
                                 <button
                                   disabled={busy || blocked}
                                   onClick={() =>
-                                    onRequest(member.id, "CONTACT")
+                                    onRequest(member.id, "PRIVATE")
                                   }
                                 >
-                                  Request to add contact
+                                  Request private chat
                                 </button>
-                              )}
-                            </>
-                          )}
-                          {["PRIVATE", "CONTACT", "STRANGER"].includes(
-                            room.type,
-                          ) && (
+                                {/* Quick chat adds from the profile card instead. */}
+                                {![
+                                  "SHARED_GROUP",
+                                  "AVAILABLE_TONIGHT",
+                                  "STRANGER",
+                                ].includes(room.type) && (
+                                  <button
+                                    disabled={busy || blocked}
+                                    onClick={() =>
+                                      onRequest(member.id, "CONTACT")
+                                    }
+                                  >
+                                    Request to add contact
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          {/* No video calls in quick chat. */}
+                          {["PRIVATE", "CONTACT"].includes(room.type) && (
                             <button
                               disabled={busy || blocked}
                               onClick={() => onVideoInvite(member.id)}

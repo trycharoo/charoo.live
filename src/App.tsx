@@ -88,6 +88,8 @@ const REFRESH_BATCH_MS = 150;
 const REFRESH_RETRY_MS = 5000;
 const TYPING_SEND_INTERVAL_MS = 3000;
 const TYPING_DISPLAY_MS = 4500;
+import { IncomingCall } from "./IncomingCall";
+import type { CallEndReason } from "./Call";
 const VideoCall = lazy(() =>
   import("./Call").then((m) => ({ default: m.VideoCall })),
 );
@@ -493,6 +495,10 @@ export function App() {
     [userSearch, setUserSearch] = useState(""),
     [calls, setCalls] = useState<any[]>([]),
     [callId, setCallId] = useState<string | null>(null),
+    [callEnd, setCallEnd] = useState<{
+      id: string;
+      reason: CallEndReason;
+    } | null>(null),
     [busy, setBusy] = useState(false),
     [googleEnabled, setGoogleEnabled] = useState(false),
     [feedNext, setFeedNext] = useState<string | null>(null),
@@ -534,6 +540,7 @@ export function App() {
   const ws = useRef<Realtime | null>(null),
     activeRef = useRef<any>(null),
     userRef = useRef<User | null>(null),
+    callIdRef = useRef<string | null>(null),
     // The "Join as" choice for the invited room, sent with the join.
     joinPersona = useRef<ReturnType<typeof personaFromForm> | null>(null),
     queueStartedAt = useRef<number | null>(null),
@@ -570,6 +577,7 @@ export function App() {
     shownPage = useRef<MessagePage>({ messages: [], next: null });
   activeRef.current = active;
   userRef.current = user;
+  callIdRef.current = callId;
   statusRef.current = status;
   const notify = (text: string, tone: ToastTone = "done") =>
     setToast((t) => ({ id: (t?.id ?? 0) + 1, text, tone }));
@@ -905,6 +913,48 @@ export function App() {
       }
     } catch {}
   }
+  // Incoming call: a two-beep ring every 2 s plus vibration until it is
+  // answered, declined, times out or the call window opens.
+  const incomingCall = calls.find(
+      (c) => c.state === "RINGING" && c.target_id === user?.id,
+    ),
+    bannerCall = calls.find((c) => c !== incomingCall),
+    openCall = calls.find((c) => c.id === callId),
+    // Right after dialing the record may not be loaded yet: that is our call.
+    callIsMine = !openCall || openCall.caller_id === user?.id;
+  const ringingId = !callId && incomingCall ? incomingCall.id : null;
+  useEffect(() => {
+    if (!ringingId) return;
+    let audio: AudioContext | undefined;
+    try {
+      audio = new AudioContext();
+    } catch {}
+    const ring = () => {
+      navigator.vibrate?.([400, 200, 400]);
+      if (!audio || audio.state !== "running")
+        return void audio?.resume().catch(() => {});
+      for (const at of [0, 0.5]) {
+        const tone = audio.createOscillator(),
+          gain = audio.createGain();
+        tone.frequency.value = 660;
+        gain.gain.setValueAtTime(0.12, audio.currentTime + at);
+        gain.gain.exponentialRampToValueAtTime(
+          0.001,
+          audio.currentTime + at + 0.4,
+        );
+        tone.connect(gain).connect(audio.destination);
+        tone.start(audio.currentTime + at);
+        tone.stop(audio.currentTime + at + 0.4);
+      }
+    };
+    ring();
+    const timer = setInterval(ring, 2000);
+    return () => {
+      clearInterval(timer);
+      navigator.vibrate?.(0);
+      audio?.close().catch(() => {});
+    };
+  }, [ringingId]);
   // Consent is per sign-in: never leave the boxes pre-ticked for the next person on this device.
   useEffect(() => {
     if (modal !== "guest" && modal !== "email") {
@@ -1307,6 +1357,21 @@ export function App() {
       event.payload?.requesterId === userRef.current?.id
     )
       notify("Your request was accepted. Find the chat in Chats.", "news");
+    if (event.type === "call.changed" && event.payload?.reason) {
+      // The open call screen shows the outcome itself; otherwise a toast.
+      if (event.payload.id === callIdRef.current)
+        setCallEnd({ id: event.payload.id, reason: event.payload.reason });
+      else if (event.payload.callerId === userRef.current?.id) {
+        if (["declined", "missed"].includes(event.payload.reason))
+          notify(
+            event.payload.reason === "declined"
+              ? "Call declined."
+              : "No answer.",
+            "info",
+          );
+      } else if (event.payload.reason === "missed")
+        notify("You missed a video call.", "info");
+    }
     if (event.type === "request" && event.payload?.kind === "RECONNECT")
       notify(
         `${event.payload.requesterName || "Someone"} wants to reconnect with you.`,
@@ -1906,6 +1971,10 @@ export function App() {
       const blocked = blocks.some((b) => b.id === targetId);
       if (blocked) await api(`/blocks/${targetId}`, "DELETE");
       else await api("/blocks", "POST", { targetId });
+      // Blocking a quick-chat partner ends that chat and finds someone new.
+      if (!blocked && activeRef.current?.type === "STRANGER") {
+        return nextStranger("Blocked. You won't be matched again.");
+      }
       await loadSocial();
       notify(
         blocked
@@ -1914,7 +1983,8 @@ export function App() {
       );
       await refreshChat();
     });
-  const nextStranger = () =>
+  // `notice` leads the follow-up toast so it isn't replaced by "Looking…".
+  const nextStranger = (notice?: string) =>
     act(async () => {
       const room = activeRef.current;
       if (!room || room.type !== "STRANGER") return;
@@ -1935,13 +2005,19 @@ export function App() {
       await heartbeat();
       queueStartedAt.current = Date.now();
       const r = await api("/match", "POST", { maxKm: savedMaxKm() });
-      if (r.roomId) await connectMatch(r.roomId);
-      else if (r.timedOut) {
+      const lead = notice ? `${notice} ` : "";
+      if (r.roomId) {
+        if (notice) notify(notice);
+        await connectMatch(r.roomId);
+      } else if (r.timedOut) {
         queueStartedAt.current = null;
-        notify("No one was available this time. You can try again.", "info");
+        notify(
+          `${lead}No one was available this time. You can try again.`,
+          "info",
+        );
       } else {
         setQueue(true);
-        notify("Looking for someone new…", "wait");
+        notify(`${lead}Looking for someone new…`, "wait");
       }
     });
   // Saves the quick-chat picture right away, keeping the rest of the profile.
@@ -2091,7 +2167,7 @@ export function App() {
             requested={requested}
             onModerate={moderation}
             onToggleBlock={toggleBlock}
-            onNext={nextStranger}
+            onNext={() => nextStranger()}
             joinRequests={active.joinRequests || []}
             rejectReasons={rejectReasons}
             onRejectReasonChange={(id, value) =>
@@ -2101,8 +2177,12 @@ export function App() {
             onGameMessage={(text) => background(() => queueMessage(text))}
             onVideoInvite={(targetId) =>
               act(async () => {
-                await api("/calls", "POST", { roomId: active.id, targetId });
-                notify("Video call invitation sent.", "wait");
+                const { id } = await api("/calls", "POST", {
+                  roomId: active.id,
+                  targetId,
+                });
+                setCallEnd(null);
+                setCallId(id);
                 await loadSocial();
               })
             }
@@ -2151,7 +2231,8 @@ export function App() {
                   onClick={() => act(() => openRoom(r.id))}
                 >
                   <MessageCircle size={16} />
-                  <span>{r.title}</span>
+                  {/* Quick chats share the server title with private rooms. */}
+                  <span>{r.type === "STRANGER" ? "Quick chat" : r.title}</span>
                 </button>
               ))}
               {!conversations.length && (
@@ -3366,6 +3447,21 @@ export function App() {
                     aslRevealed={Boolean(active.asl_revealed)}
                     participants={active.participants || []}
                     sharing={active.pictureSharing}
+                    add={
+                      peers[0] && !blocks.some((b) => b.id === peers[0].id)
+                        ? {
+                            requested: requested.has(`${peers[0].id}:CONTACT`),
+                            disabled:
+                              busy || !user.verified || !peers[0].verified,
+                            hint: !user.verified
+                              ? "Verify your email to add contacts."
+                              : !peers[0].verified
+                                ? "They haven't verified their email yet, so they can't be added."
+                                : undefined,
+                            onClick: () => request(peers[0].id, "CONTACT"),
+                          }
+                        : undefined
+                    }
                   />
                 )}
                 {active.type === "STRANGER" &&
@@ -4082,64 +4178,50 @@ export function App() {
           ))}
         </nav>
       )}
-      {calls.length > 0 && !callId && (
+      {incomingCall && !callId && (
+        <IncomingCall
+          name={incomingCall.display_name}
+          busy={busy}
+          onAccept={() =>
+            act(async () => {
+              await api(`/calls/${incomingCall.id}/respond`, "POST", {
+                accept: true,
+              });
+              setCallEnd(null);
+              setCallId(incomingCall.id);
+              await loadSocial();
+            })
+          }
+          onDecline={() =>
+            act(async () => {
+              await api(`/calls/${incomingCall.id}/respond`, "POST", {
+                accept: false,
+              });
+              await loadSocial();
+            })
+          }
+        />
+      )}
+      {/* After a reload: rejoin an accepted call or reopen your outgoing one. */}
+      {bannerCall && !incomingCall && !callId && (
         <div className="call-invite">
-          <Video />
-          <div>
-            {calls[0].state === "RINGING"
-              ? `${calls[0].display_name} · video invitation`
-              : "Your video call is ready"}
+          <span className="call-invite-icon">
+            <Video />
+          </span>
+          <div role="status" aria-live="polite">
+            {bannerCall.state === "ACCEPTED"
+              ? "Your video call is still on"
+              : `Calling ${bannerCall.target_name || "them"}…`}
           </div>
-          {calls[0].state === "ACCEPTED" ? (
-            <button
-              className="button small"
-              onClick={() => setCallId(calls[0].id)}
-            >
-              Join call
-            </button>
-          ) : calls[0].target_id === user?.id ? (
-            <>
-              <button
-                className="button small"
-                onClick={() =>
-                  act(async () => {
-                    await api(`/calls/${calls[0].id}/respond`, "POST", {
-                      accept: true,
-                    });
-                    await loadSocial();
-                    setCallId(calls[0].id);
-                  })
-                }
-              >
-                Accept
-              </button>
-              <button
-                className="text-button"
-                onClick={() =>
-                  act(async () => {
-                    await api(`/calls/${calls[0].id}/respond`, "POST", {
-                      accept: false,
-                    });
-                    await loadSocial();
-                  })
-                }
-              >
-                Decline
-              </button>
-            </>
-          ) : (
-            <button
-              className="text-button"
-              onClick={() =>
-                act(async () => {
-                  await api(`/calls/${calls[0].id}/end`, "POST", {});
-                  await loadSocial();
-                })
-              }
-            >
-              Cancel
-            </button>
-          )}
+          <button
+            className="button small"
+            onClick={() => {
+              setCallEnd(null);
+              setCallId(bannerCall.id);
+            }}
+          >
+            {bannerCall.state === "ACCEPTED" ? "Rejoin" : "Open"}
+          </button>
         </div>
       )}
       {deleteOpen && (
@@ -4208,21 +4290,38 @@ export function App() {
         </Modal>
       )}
       {callId && (
-        <Modal
-          title="Private video call"
-          onClose={() => notify("End the call to close this window.", "info")}
-        >
-          <Suspense fallback={<p>Loading video…</p>}>
+        <>
+          <Suspense
+            fallback={
+              <div className="call-stage" role="status">
+                <div className="call-waiting">
+                  <p>Starting your call…</p>
+                </div>
+              </div>
+            }
+          >
             <VideoCall
+              key={callId}
               callId={callId}
-              onEnd={() => {
+              caller={callIsMine}
+              accepted={!callIsMine || openCall?.state === "ACCEPTED"}
+              endReason={callEnd?.id === callId ? callEnd.reason : undefined}
+              peerName={
+                callIsMine
+                  ? openCall?.target_name ||
+                    active?.participants?.find((p: any) => p.id !== user?.id)
+                      ?.name
+                  : openCall?.display_name
+              }
+              onClose={() => {
                 setCallId(null);
+                setCallEnd(null);
                 act(loadSocial);
               }}
               onError={(s) => notify(s, "error")}
             />
           </Suspense>
-        </Modal>
+        </>
       )}
       {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
       {kicked && (

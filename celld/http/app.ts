@@ -4,6 +4,7 @@ import { z } from "@charoo/contracts";
 import {
   authenticate,
   coordinator,
+  first,
   hub,
   publicUser,
   settings,
@@ -153,8 +154,15 @@ app.post(
     // Best-effort: the shared online list must not fail a presence update.
     const discovery = c.env.DISCOVERY.getByName("charoo");
     const u = c.get("user");
+    // People in an open quick chat stay off the list so their anonymous
+    // partner cannot pick their name out of it (AD-02).
+    const inQuickChat =
+      p.status !== "Offline" &&
+      !!(await first(c.env, "SELECT 1 FROM active_matches WHERE user_id=?", [
+        a.userId,
+      ]).catch(() => null));
     await (
-      p.status === "Offline"
+      p.status === "Offline" || inQuickChat
         ? discovery.gone(a.userId)
         : discovery.seen({
             id: u.id,

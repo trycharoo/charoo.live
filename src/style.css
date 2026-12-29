@@ -1936,7 +1936,7 @@ dialog label {
 }
 .pending-banner > svg,
 .mute-notice > svg,
-.call-invite > svg {
+.call-invite-icon > svg {
   box-sizing: content-box;
   flex-shrink: 0;
   padding: 7px;
@@ -2371,22 +2371,468 @@ dialog form > .button {
   font-weight: 700;
   z-index: 15;
 }
-.call-invite > svg {
+.call-invite-icon > svg {
+  display: block;
   border-style: solid;
   background: var(--accent);
   color: var(--on-accent);
 }
-.video-grid {
+/* Call ringing: rings radiate while outgoing; the icon wiggles while incoming. */
+.call-invite-icon {
+  position: relative;
+  flex-shrink: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
 }
-.video-grid video {
+.call-invite-icon > svg {
+  position: relative;
+  z-index: 1;
+}
+/* ---------- Video call: standard 1:1 pattern, Charoo's ink-and-yellow look ----------
+   Full-viewport stage in every orientation. The main feed fills the screen;
+   the other feed is a tilted polaroid picture-in-picture you can drag to any
+   corner or tap to swap. Controls sit in a bottom dock (right edge on
+   landscape phones) and fade while the call is live. */
+.call-stage {
+  --safe-t: max(14px, env(safe-area-inset-top));
+  --safe-b: max(14px, env(safe-area-inset-bottom));
+  --safe-l: max(14px, env(safe-area-inset-left));
+  --safe-r: max(14px, env(safe-area-inset-right));
+  --pip-top: calc(var(--safe-t) + 64px);
+  --pip-bottom: calc(var(--safe-b) + 112px);
+  --pip-left: var(--safe-l);
+  --pip-right: var(--safe-r);
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--shadow-ink);
+  color: #fff;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.call-feed[hidden] {
+  display: none;
+}
+.call-feed video {
+  display: block;
   width: 100%;
-  border-radius: 10px;
+  height: 100%;
+  object-fit: cover;
+  background: #2a2a2f;
 }
-.video-panel > .danger {
-  margin-top: 15px;
+.call-feed.mirrored video {
+  transform: scaleX(-1);
+}
+.call-feed.off video {
+  visibility: hidden;
+}
+.call-feed.main {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.call-feed.pip {
+  position: absolute;
+  z-index: 3;
+  width: clamp(96px, 27vw, 200px);
+  aspect-ratio: 3 / 4;
+  padding: 5px 5px 24px;
+  border: 2px solid #000;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 5px 5px 0 #000;
+  transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(2deg);
+  touch-action: none;
+  cursor: grab;
+}
+.call-feed.pip video {
+  border-radius: 3px;
+}
+.call-feed.pip.dragging {
+  z-index: 6;
+  cursor: grabbing;
+  box-shadow: 9px 9px 0 #000;
+}
+.call-feed.pip.tl {
+  top: var(--pip-top);
+  left: var(--pip-left);
+}
+.call-feed.pip.tr {
+  top: var(--pip-top);
+  right: var(--pip-right);
+}
+.call-feed.pip.bl {
+  bottom: var(--pip-bottom);
+  left: var(--pip-left);
+}
+.call-feed.pip.br {
+  bottom: var(--pip-bottom);
+  right: var(--pip-right);
+}
+.call-feed-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: #2a2a2f;
+  color: #fff;
+  text-align: center;
+}
+.call-feed.pip .call-feed-off {
+  inset: 5px 5px 24px;
+  border-radius: 3px;
+}
+.call-feed-off p {
+  margin: 0;
+  font-weight: 700;
+}
+.call-feed-label {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ringing, connecting, waiting and ended: who you're calling, centre stage. */
+.call-waiting {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+/* The end screen is clean: no frozen frames or stale camera notices behind it. */
+.call-stage.ended .call-feed {
+  visibility: hidden;
+}
+/* The app's muted paragraph grey is unreadable on the ink stage. */
+.call-stage p,
+.call-stage h2 {
+  color: #fff;
+}
+.call-waiting h2 {
+  margin: 18px 0 0;
+  max-width: 16ch;
+  overflow: hidden;
+  font-size: clamp(28px, 7vw, 44px);
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  text-shadow: 2px 2px 0 #000;
+}
+.call-waiting p {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 55%);
+  font-size: clamp(16px, 4vw, 20px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.call-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(96px, 26vmin, 148px);
+  aspect-ratio: 1;
+  border: 3px solid #000;
+  border-radius: 24px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: clamp(40px, 11vmin, 64px);
+  font-weight: 900;
+  box-shadow: 6px 6px 0 #000;
+}
+.call-avatar.small {
+  width: 56px;
+  border-width: 2px;
+  border-radius: 14px;
+  font-size: 26px;
+  box-shadow: 3px 3px 0 #000;
+}
+.call-avatar.ringing::before,
+.call-avatar.ringing::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 3px solid var(--accent);
+  border-radius: 24px;
+  animation: call-ring 2000ms var(--ease-out) infinite;
+}
+.call-avatar.ringing::after {
+  animation-delay: 1000ms;
+}
+
+/* Live call header: name, mute state, timer, connection warning. */
+.call-top {
+  position: absolute;
+  z-index: 4;
+  top: var(--safe-t);
+  left: var(--safe-l);
+  right: var(--safe-r);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.call-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 55vw;
+  overflow: hidden;
+  padding: 7px 12px;
+  border: 2px solid #000;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 16px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 3px 3px 0 #000;
+}
+.call-name svg {
+  flex: none;
+  color: #c62828;
+}
+.call-status,
+.call-weak {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 55%);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.call-weak {
+  border: 2px solid #000;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.call-sound {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border: 2px solid #000;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 16px;
+  font-weight: 800;
+  box-shadow: 4px 4px 0 #000;
+  transform: translate(-50%, -50%);
+}
+.call-notice {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 104px);
+  width: max-content;
+  max-width: min(90vw, 460px);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 70%);
+  font-size: 14px;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+/* Controls dock. */
+.call-dock {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: var(--safe-b);
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border: 2px solid #000;
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 5px 5px 0 #000;
+  transform: translateX(-50%);
+  transition:
+    opacity 200ms ease,
+    translate 200ms var(--ease-out);
+}
+.call-stage.idle .call-dock,
+.call-stage.idle .call-top {
+  opacity: 0;
+  pointer-events: none;
+}
+.call-stage.idle .call-dock {
+  translate: 0 16px;
+}
+.call-control {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 70px;
+  min-height: 64px;
+  padding: 9px 10px 7px;
+  border: 2px solid #000;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 3px 3px 0 #000;
+  cursor: pointer;
+  transition: none;
+}
+/* Hover only for real pointers; on phones a tap leaves a sticky :hover. */
+@media (hover: hover) {
+  .call-control:not([aria-pressed="true"]):not(.call-end):not(
+      .call-accept
+    ):hover:not(:disabled) {
+    background: var(--accent-soft);
+  }
+  .call-end:hover:not(:disabled) {
+    background: #cf3a40;
+  }
+}
+.call-control:active:not(:disabled) {
+  box-shadow: none;
+  transform: translate(3px, 3px);
+}
+.call-control:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.call-control[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--bg);
+}
+.call-control:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.call-end {
+  background: #e5484d;
+  color: #fff;
+}
+.call-accept {
+  background: #31c46b;
+  color: #000;
+  animation: call-accept-pulse 1400ms ease-in-out infinite;
+}
+
+/* Incoming call: Decline left, Accept right, thumb height. */
+.call-stage.incoming .call-waiting {
+  padding-bottom: 140px;
+}
+.call-answer {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 18px);
+  display: flex;
+  justify-content: space-between;
+  width: min(84vw, 360px);
+  transform: translateX(-50%);
+}
+.call-answer .call-control {
+  min-width: 96px;
+  min-height: 84px;
+  font-size: 14px;
+  border-width: 3px;
+  box-shadow: 5px 5px 0 #000;
+}
+
+/* Landscape phones: short viewport, dock moves to the right edge. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .call-stage {
+    --pip-top: calc(var(--safe-t) + 54px);
+    --pip-bottom: var(--safe-b);
+    --pip-right: calc(var(--safe-r) + 104px);
+  }
+  .call-feed.pip {
+    width: clamp(110px, 20vw, 170px);
+    aspect-ratio: 4 / 3;
+  }
+  .call-dock {
+    top: 50%;
+    left: auto;
+    right: var(--safe-r);
+    bottom: auto;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    transform: translateY(-50%);
+  }
+  .call-stage.idle .call-dock {
+    translate: 16px 0;
+  }
+  .call-control {
+    min-height: 0;
+    padding: 6px 8px 5px;
+  }
+  .call-notice {
+    bottom: var(--safe-b);
+  }
+  .call-waiting {
+    gap: 6px;
+  }
+  .call-waiting h2 {
+    margin-top: 8px;
+  }
+  .call-stage.incoming .call-waiting {
+    padding-bottom: 24px;
+    padding-right: 260px;
+  }
+  .call-answer {
+    left: auto;
+    right: var(--safe-r);
+    top: 50%;
+    bottom: auto;
+    width: auto;
+    gap: 16px;
+    transform: translateY(-50%);
+  }
+}
+@keyframes call-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes call-accept-pulse {
+  50% {
+    box-shadow:
+      5px 5px 0 #000,
+      0 0 0 8px rgb(49 196 107 / 35%);
+  }
 }
 .mobile-only {
   display: none;
@@ -5557,9 +6003,6 @@ canvas {
   .new-chat-trigger {
     display: inline-flex;
   }
-  .video-grid {
-    grid-template-columns: 1fr;
-  }
   .admin-bar {
     flex-wrap: wrap;
   }
@@ -5660,10 +6103,6 @@ canvas {
   }
   .reconnect-notice {
     flex-wrap: wrap;
-  }
-  .video-grid video {
-    aspect-ratio: 4 / 3;
-    background: #000;
   }
   .call-invite {
     gap: 10px;
@@ -6424,6 +6863,32 @@ dialog .legal-consent input {
 .quick-chat-disclosure .stranger-profile-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.quick-chat-disclosure .stranger-profile-main {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.quick-chat-disclosure .stranger-profile-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.quick-chat-disclosure .stranger-profile-add .button {
+  gap: 6px;
+  min-height: 40px;
+}
+.quick-chat-disclosure .stranger-profile-add .member-help {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .quick-chat-disclosure .stranger-profile-add .button {
+    min-height: 44px;
+  }
 }
 .quick-chat-disclosure .stranger-profile-fields > div {
   display: grid;

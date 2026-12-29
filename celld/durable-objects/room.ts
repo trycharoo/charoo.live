@@ -80,7 +80,11 @@ type Call = {
   created_at: string;
   expires_at: string;
   media_terminated: boolean;
+  end_reason?: "declined" | "missed" | "ended";
 };
+// Industry-standard ring window: an unanswered invitation stops ringing.
+const CALL_RING_MS = 45000;
+const CALL_MAX_MS = 3600000;
 type SocketState = { actor: Actor };
 const SOCKET_AUTH_TTL_MS = 5000;
 export class Room extends DurableObject<Env> {
@@ -395,9 +399,18 @@ export class Room extends DurableObject<Env> {
       return r;
     });
   }
-  async hasParticipant(id: string) {
+  // Quick chat stays anonymous until FR-12 milestones: a private-chat request
+  // needs the profile reveal (5 each), a contact request the picture reveal (10 each).
+  async hasParticipant(id: string, kind?: "CONTACT" | "PRIVATE") {
     return result(() => {
       this.membership(id);
+      requireThat(
+        !kind ||
+          this.meta().type !== "STRANGER" ||
+          this.disclosureEligible(kind === "CONTACT" ? 10 : 5),
+        403,
+        "Keep chatting to unlock this",
+      );
       return true;
     });
   }
@@ -675,6 +688,7 @@ export class Room extends DurableObject<Env> {
               calls.push({
                 ...c,
                 display_name: (await user(env, c.caller_id)).display_name,
+                target_name: (await user(env, c.target_id)).display_name,
               });
           return calls;
         }
@@ -1196,7 +1210,7 @@ export class Room extends DurableObject<Env> {
             "Video calls are not configured",
           );
           requireThat(
-            ["STRANGER", "PRIVATE", "CONTACT"].includes(room.type),
+            ["PRIVATE", "CONTACT"].includes(room.type),
             403,
             "Video is available only in private conversations",
           );
@@ -1218,7 +1232,7 @@ export class Room extends DurableObject<Env> {
             target_id: input.targetId,
             state: "RINGING",
             created_at: iso(),
-            expires_at: iso(Date.now() + 3600000),
+            expires_at: iso(Date.now() + CALL_RING_MS),
             media_terminated: false,
           };
           this.ctx.storage.transactionSync(() => {
@@ -1250,11 +1264,13 @@ export class Room extends DurableObject<Env> {
           );
           this.ctx.storage.transactionSync(() => {
             this.membership(u.id);
-            c.state = input.accept ? "ACCEPTED" : "ENDED";
-            this.saveCall(c);
+            if (input.accept) {
+              c.state = "ACCEPTED";
+              c.expires_at = iso(Date.now() + CALL_MAX_MS);
+              this.saveCall(c);
+              this.event("call.changed", undefined, [c.caller_id, c.target_id]);
+            } else this.end(c, "declined");
             this.changed();
-            if (!input.accept) this.outbox("call.end", { id: c.id });
-            this.event("call.changed", undefined, [c.caller_id, c.target_id]);
           });
           break;
         }
@@ -1606,12 +1622,17 @@ export class Room extends DurableObject<Env> {
       JSON.stringify(c),
     );
   }
-  private end(c: Call) {
+  private end(c: Call, reason: Call["end_reason"] = "ended") {
     if (c.state !== "ENDED") {
       c.state = "ENDED";
+      c.end_reason = reason;
       this.saveCall(c);
       this.outbox("call.end", { id: c.id });
-      this.event("call.changed", undefined, [c.caller_id, c.target_id]);
+      // The payload lets the caller tell "declined" / "no answer" apart.
+      this.event("call.changed", { id: c.id, callerId: c.caller_id, reason }, [
+        c.caller_id,
+        c.target_id,
+      ]);
     }
   }
   async closeInternal(actorId: string, archivePeerOnNext = false) {
@@ -2021,7 +2042,8 @@ export class Room extends DurableObject<Env> {
       await this.closeInternal(r.creator_id);
     this.ctx.storage.transactionSync(() => {
       for (const c of this.calls())
-        if (c.state !== "ENDED" && c.expires_at <= iso()) this.end(c);
+        if (c.state !== "ENDED" && c.expires_at <= iso())
+          this.end(c, c.state === "RINGING" ? "missed" : "ended");
       for (const a of this.attachments())
         if (
           a.state !== "APPROVED" &&
