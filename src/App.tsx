@@ -1973,8 +1973,7 @@ export function App() {
       else await api("/blocks", "POST", { targetId });
       // Blocking a quick-chat partner ends that chat and finds someone new.
       if (!blocked && activeRef.current?.type === "STRANGER") {
-        notify("Blocked. You won't be matched again.");
-        return nextStranger();
+        return nextStranger("Blocked. You won't be matched again.");
       }
       await loadSocial();
       notify(
@@ -1984,7 +1983,8 @@ export function App() {
       );
       await refreshChat();
     });
-  const nextStranger = () =>
+  // `notice` leads the follow-up toast so it isn't replaced by "Looking…".
+  const nextStranger = (notice?: string) =>
     act(async () => {
       const room = activeRef.current;
       if (!room || room.type !== "STRANGER") return;
@@ -2005,13 +2005,19 @@ export function App() {
       await heartbeat();
       queueStartedAt.current = Date.now();
       const r = await api("/match", "POST", { maxKm: savedMaxKm() });
-      if (r.roomId) await connectMatch(r.roomId);
-      else if (r.timedOut) {
+      const lead = notice ? `${notice} ` : "";
+      if (r.roomId) {
+        if (notice) notify(notice);
+        await connectMatch(r.roomId);
+      } else if (r.timedOut) {
         queueStartedAt.current = null;
-        notify("No one was available this time. You can try again.", "info");
+        notify(
+          `${lead}No one was available this time. You can try again.`,
+          "info",
+        );
       } else {
         setQueue(true);
-        notify("Looking for someone new…", "wait");
+        notify(`${lead}Looking for someone new…`, "wait");
       }
     });
   // Saves the quick-chat picture right away, keeping the rest of the profile.
@@ -2161,7 +2167,7 @@ export function App() {
             requested={requested}
             onModerate={moderation}
             onToggleBlock={toggleBlock}
-            onNext={nextStranger}
+            onNext={() => nextStranger()}
             joinRequests={active.joinRequests || []}
             rejectReasons={rejectReasons}
             onRejectReasonChange={(id, value) =>
