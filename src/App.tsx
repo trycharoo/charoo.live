@@ -2225,7 +2225,8 @@ export function App() {
                   onClick={() => act(() => openRoom(r.id))}
                 >
                   <MessageCircle size={16} />
-                  <span>{r.title}</span>
+                  {/* Quick chats share the server title with private rooms. */}
+                  <span>{r.type === "STRANGER" ? "Quick chat" : r.title}</span>
                 </button>
               ))}
               {!conversations.length && (
