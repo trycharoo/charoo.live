@@ -7,6 +7,16 @@
   "workers_dev": false,
   // Version URLs stay off so uploads never expose production bindings; isolated branch Previews use `npx wrangler preview` after preview bindings/secrets are ready.
   "preview_urls": false,
+  // Workers Logs: kept in Git because Dashboard-only settings are overwritten on
+  // the next Git deploy. Invocation logs record request URL, method, headers and
+  // status (no bodies); Cloudflare redacts cookies, *token*/*auth*/*key* headers
+  // and query values, but client IPs remain. Never put secrets in URLs.
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  },
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
