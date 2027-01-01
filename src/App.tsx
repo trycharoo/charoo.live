@@ -2192,10 +2192,16 @@ export function App() {
         ) : (
           <>
             <a className="brand" href="/" aria-label="Charoo home">
-              <span>
-                <Sparkles size={23} />
-              </span>
-              charoo<span className="brand-dot">.</span>
+              <img
+                className="wordmark wordmark-light"
+                src="/wordmark.svg"
+                alt=""
+              />
+              <img
+                className="wordmark wordmark-dark"
+                src="/wordmark-dark.svg"
+                alt=""
+              />
             </a>
             <div className="sidebar-caption">
               A little space for good company.
@@ -2344,7 +2350,16 @@ export function App() {
               <span>{active ? "Members" : "Menu"}</span>
             </button>
             <a className="mobile-brand" href="/" aria-label="Charoo home">
-              charoo<span>.</span>
+              <img
+                className="wordmark wordmark-light"
+                src="/wordmark.svg"
+                alt=""
+              />
+              <img
+                className="wordmark wordmark-dark"
+                src="/wordmark-dark.svg"
+                alt=""
+              />
             </a>
           </div>
           <div className="breadcrumb">

@@ -1,4 +1,4 @@
-const CACHE = "charoo-shell-v5";
+const CACHE = "charoo-shell-v6";
 const SHELL = [
   "/",
   "/icon-192.png",
