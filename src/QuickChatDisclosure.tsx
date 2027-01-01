@@ -1,25 +1,9 @@
 import { Eye, ImageOff, UserPlus } from "lucide-react";
-import { PresetAvatar, isPresetAvatar } from "./PresetAvatar";
 
 export interface PictureSharing {
   eligible: boolean;
-  self: { hasPicture: boolean; avatar?: string };
-  participants: { id: string; url?: string; preset?: string }[];
-}
-
-// FR-12: no progress bar. Once either participant has reached five qualifying
-// messages and ASL is still locked, nudge both to keep chatting.
-export function QuickChatKeepChatting({
-  progress,
-}: {
-  progress: { id: string; count: number }[];
-}) {
-  if (!progress.some((person) => person.count >= 5)) return null;
-  return (
-    <p className="quick-chat-keep-chatting" role="status">
-      Keep on chatting to reveal profile
-    </p>
-  );
+  self: { hasPicture: boolean };
+  participants: { id: string; url: string }[];
 }
 
 export function QuickChatDisclosure({
@@ -60,14 +44,7 @@ export function QuickChatDisclosure({
   const shared = sharing?.eligible
     ? sharing.participants.find((person) => person.id !== userId)
     : undefined;
-  const sharedPicture = shared?.url ? shared : undefined;
-  const sharedPreset = isPresetAvatar(shared?.preset)
-    ? shared.preset
-    : undefined;
   if (!rows.length && !shared && !sharing?.eligible) return null;
-  const selfPreset = isPresetAvatar(sharing?.self.avatar)
-    ? sharing.self.avatar
-    : undefined;
 
   return (
     <div className="quick-chat-disclosure" aria-label="Quick chat sharing">
@@ -82,7 +59,7 @@ export function QuickChatDisclosure({
                 </div>
               ))}
             </dl>
-            {/* Adding unlocks with the picture reveal (ten messages each). */}
+            {/* Adding unlocks with the picture reveal (15 exchanges). */}
             {add && sharing?.eligible && (
               <div className="stranger-profile-add">
                 <button
@@ -99,47 +76,36 @@ export function QuickChatDisclosure({
             )}
           </div>
         )}
-        <figure className="shared-profile-picture">
-          {sharedPicture ? (
-            <>
-              <img
-                src={sharedPicture.url}
-                alt={`${peerName}’s profile picture`}
-              />
-              <figcaption role="status">
-                {peerName} is showing you their profile picture.
-              </figcaption>
-            </>
-          ) : sharedPreset ? (
-            <>
-              <PresetAvatar
-                className="preset-avatar-picture"
-                id={sharedPreset}
-                title={`${peerName}’s avatar`}
-              />
-            </>
-          ) : (
-            <>
-              <span className="profile-picture-placeholder" aria-hidden="true">
-                <ImageOff size={22} />
-              </span>
-              <figcaption role="status">
-                {sharing?.eligible
-                  ? "They don’t have a profile picture."
-                  : "Keep chatting to see their profile picture."}
-              </figcaption>
-            </>
-          )}
-        </figure>
+        {/* FR-12: no hints before the reveal; the picture slot appears only at it. */}
+        {sharing?.eligible && (
+          <figure className="shared-profile-picture">
+            {shared ? (
+              <>
+                <img src={shared.url} alt={`${peerName}’s profile picture`} />
+                <figcaption role="status">
+                  {peerName} is showing you their profile picture.
+                </figcaption>
+              </>
+            ) : (
+              <>
+                <span
+                  className="profile-picture-placeholder"
+                  aria-hidden="true"
+                >
+                  <ImageOff size={22} />
+                </span>
+                <figcaption role="status">
+                  They don’t have a profile picture.
+                </figcaption>
+              </>
+            )}
+          </figure>
+        )}
       </section>
-      {sharing?.eligible && (selfPreset || sharing.self.hasPicture) && (
+      {sharing?.eligible && sharing.self.hasPicture && (
         <p className="picture-sharing-milestone" role="status">
           <Eye size={17} aria-hidden="true" />
-          <span>
-            {selfPreset
-              ? "Your avatar is visible to them in this chat."
-              : "Your profile picture is visible to them in this chat."}
-          </span>
+          <span>Your profile picture is visible to them in this chat.</span>
         </p>
       )}
     </div>

@@ -6,7 +6,6 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import {
   messageSchema,
-  quickChatAvatar,
   roomPersonaSchema,
   z,
   type RoomPersona,
@@ -28,7 +27,7 @@ import {
   type Actor,
   type RoomRecord,
 } from "../shared/data";
-import { encrypt, decrypt, fingerprint, meaningful } from "../shared/crypto";
+import { encrypt, decrypt } from "../shared/crypto";
 import { HttpError, requireThat, result, type Result } from "../shared/errors";
 import { sendSocket, closeSocket } from "../shared/sockets";
 import { endCall } from "../features/providers/livekit";
@@ -37,8 +36,10 @@ type Participant = {
   state: "JOINED" | "LEFT" | "REMOVED";
   joined_at: string;
   muted_until: string | null;
-  meaningful_count: number;
-  last_qualifying_at: string | null;
+  // FR-12: replies this person sent to the other (turn switches), not raw
+  // messages. A new field, so legacy per-person `meaningful_count` values in
+  // rooms opened before the exchange rule are ignored rather than summed.
+  reply_count?: number;
   last_message_at: string | null;
   read_at: string | null;
   presence_until: number;
@@ -166,8 +167,7 @@ export class Room extends DurableObject<Env> {
       state: "JOINED",
       joined_at: iso(),
       muted_until: null,
-      meaningful_count: 0,
-      last_qualifying_at: null,
+      reply_count: 0,
       last_message_at: null,
       read_at: null,
       presence_until: Date.now() + 90000,
@@ -222,9 +222,8 @@ export class Room extends DurableObject<Env> {
     return (
       this.meta().type === "STRANGER" &&
       people.length === 2 &&
-      people.every(
-        (p) => p.state === "JOINED" && p.meaningful_count >= threshold,
-      )
+      people.every((p) => p.state === "JOINED") &&
+      people.reduce((n, p) => n + (p.reply_count ?? 0), 0) >= threshold
     );
   }
   private syncAsl() {
@@ -241,24 +240,19 @@ export class Room extends DurableObject<Env> {
     }
     return false;
   }
-  // FR-12 (PD-03): at ten qualifying messages each, every participant's chosen
-  // picture is shown to the other: their current profile photo, or the premade
-  // avatar they picked. There is no consent step.
+  // FR-12 (PD-03): after 15 exchanges, each participant's current profile
+  // photo is shown to the other. Premade avatars are for group rooms only.
+  // There is no consent step.
   private async pictureSharing(actor: Actor) {
     const picture = await currentPicture(this.env, actor.userId);
-    const participants: { id: string; url?: string; preset?: string }[] = [];
-    const eligible = this.disclosureEligible(10);
+    const participants: { id: string; url: string }[] = [];
+    const eligible = this.disclosureEligible(15);
     if (eligible)
       for (const p of this.people()) {
         if (p.state !== "JOINED") continue;
         try {
           await user(this.env, p.user_id);
         } catch {
-          continue;
-        }
-        const choice = await this.avatarChoice(p.user_id);
-        if (choice !== "photo") {
-          participants.push({ id: p.user_id, preset: choice });
           continue;
         }
         const shown = await currentPicture(this.env, p.user_id);
@@ -270,21 +264,9 @@ export class Room extends DurableObject<Env> {
       }
     return {
       eligible,
-      self: {
-        hasPicture: !!picture,
-        avatar: await this.avatarChoice(actor.userId),
-      },
+      self: { hasPicture: !!picture },
       participants,
     };
-  }
-  private async avatarChoice(userId: string): Promise<string> {
-    const raw = await first(this.env, "SELECT profile FROM users WHERE id=?", [
-      userId,
-    ]);
-    const parsed = quickChatAvatar.safeParse(
-      raw ? JSON.parse(raw.profile).quickChatAvatar : undefined,
-    );
-    return parsed.success ? parsed.data : "photo";
   }
   // The "Join as" choice a member made for this group room.
   private persona(userId: string): RoomPersona | undefined {
@@ -295,15 +277,11 @@ export class Room extends DurableObject<Env> {
     return r ? JSON.parse(r.data) : undefined;
   }
   // Whether other members of this room may see the person's real photo:
-  // quick chat after ten each (unless they picked an avatar), 1:1 rooms
-  // always, group rooms only when they joined as their photo.
+  // quick chat after 15 exchanges, 1:1 rooms always, group rooms only when
+  // they joined as their photo.
   private async photoShared(userId: string) {
     const type = this.meta().type;
-    if (type === "STRANGER")
-      return (
-        this.disclosureEligible(10) &&
-        (await this.avatarChoice(userId)) === "photo"
-      );
+    if (type === "STRANGER") return this.disclosureEligible(15);
     if (type === "PRIVATE" || type === "CONTACT") return true;
     return this.persona(userId)?.avatar === "photo";
   }
@@ -400,14 +378,14 @@ export class Room extends DurableObject<Env> {
     });
   }
   // Quick chat stays anonymous until FR-12 milestones: a private-chat request
-  // needs the profile reveal (5 each), a contact request the picture reveal (10 each).
+  // needs the profile reveal (5 exchanges), a contact request the picture reveal (15).
   async hasParticipant(id: string, kind?: "CONTACT" | "PRIVATE") {
     return result(() => {
       this.membership(id);
       requireThat(
         !kind ||
           this.meta().type !== "STRANGER" ||
-          this.disclosureEligible(kind === "CONTACT" ? 10 : 5),
+          this.disclosureEligible(kind === "CONTACT" ? 15 : 5),
         403,
         "Keep chatting to unlock this",
       );
@@ -694,8 +672,7 @@ export class Room extends DurableObject<Env> {
         }
         case "message": {
           const b = messageSchema.parse(input),
-            sealed = await encrypt(b.text, env.MESSAGE_KEY, room.id),
-            fp = await fingerprint(b.text, env.MESSAGE_KEY, room.id);
+            sealed = await encrypt(b.text, env.MESSAGE_KEY, room.id);
           const outcome = this.ctx.storage.transactionSync(() => {
             const r = this.membership(u.id, true);
             const old = this.rows(
@@ -730,6 +707,11 @@ export class Room extends DurableObject<Env> {
             }
             const id = crypto.randomUUID(),
               at = iso();
+            // FR-12: a message only counts once the other person replies, so
+            // each turn switch is one exchange.
+            const previous = this.rows(
+              "SELECT sender_id FROM charoo_messages ORDER BY rowid DESC LIMIT 1",
+            )[0];
             this.ctx.storage.sql.exec(
               "INSERT INTO charoo_messages(id,sender_id,client_message_id,ciphertext,reply_to,attachment_id,created_at) VALUES(?,?,?,?,?,?,?)",
               id,
@@ -740,22 +722,8 @@ export class Room extends DurableObject<Env> {
               b.attachmentId || null,
               at,
             );
-            if (
-              meaningful(b.text, p.last_qualifying_at) &&
-              !this.rows(
-                "SELECT 1 FROM charoo_fingerprints WHERE user_id=? AND fingerprint=?",
-                u.id,
-                fp,
-              ).length
-            ) {
-              this.ctx.storage.sql.exec(
-                "INSERT INTO charoo_fingerprints(user_id,fingerprint) VALUES(?,?)",
-                u.id,
-                fp,
-              );
-              p.meaningful_count++;
-              p.last_qualifying_at = at;
-            }
+            if (previous && previous.sender_id !== u.id)
+              p.reply_count = (p.reply_count ?? 0) + 1;
             p.last_message_at = at;
             this.saveParticipant(p);
             r.last_activity = at;
@@ -1059,7 +1027,7 @@ export class Room extends DurableObject<Env> {
             400,
             "File too large",
           );
-          // Quick chat: pictures unlock with the profile card (FR-12 five-message milestone).
+          // Quick chat: pictures unlock with the profile card (FR-12 five-exchange milestone).
           requireThat(
             room.type !== "STRANGER" || room.asl_revealed,
             403,
@@ -1449,10 +1417,6 @@ export class Room extends DurableObject<Env> {
           ? self.muted_until
           : null,
       participants: profiles,
-      aslProgress: people.map((p) => ({
-        id: p.user_id,
-        count: p.meaningful_count,
-      })),
       pendingJoinCount: pendingRequests.length,
       joinRequests,
     };

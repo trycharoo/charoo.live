@@ -164,18 +164,20 @@ small {
   letter-spacing: -1.5px;
   gap: 8px;
 }
-.brand > span:first-child {
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--on-accent);
-  width: 39px;
-  height: 39px;
-  border-radius: 13px;
+.wordmark {
+  display: block;
+  height: 34px;
+  width: auto;
 }
-.brand .brand-dot {
-  color: var(--accent-text);
-  margin-left: -7px;
+.mobile-brand .wordmark {
+  height: 26px;
+}
+.wordmark-dark,
+:root[data-theme="dark"] .wordmark-light {
+  display: none;
+}
+:root[data-theme="dark"] .wordmark-dark {
+  display: block;
 }
 .sidebar-caption {
   font-size: 9px;
@@ -1210,12 +1212,6 @@ dialog label {
   margin: 0;
   font-weight: 600;
 }
-.preset-avatar-picture {
-  display: block;
-  width: 128px;
-  height: 128px;
-  max-width: 100%;
-}
 .avatar-choice {
   border: 0;
   margin: 0;
@@ -1287,6 +1283,14 @@ dialog label {
 .quick-avatar-form {
   display: grid;
   gap: 14px;
+}
+.quick-chat-photo-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.quick-chat-photo-notice p {
+  margin: 0;
 }
 .profile-picture-placeholder {
   display: grid;
@@ -3095,9 +3099,6 @@ dialog[open]::backdrop {
     font-weight: 750;
     letter-spacing: -1.3px;
   }
-  .mobile-brand span {
-    color: var(--accent-text);
-  }
   .breadcrumb,
   .hero-art {
     display: none;
@@ -3173,19 +3174,18 @@ dialog[open]::backdrop {
   .settings-form {
     grid-template-columns: 1fr;
   }
+  /* One row: Back, title, then compact actions, never full-width bars. */
   .chat-head {
     padding: 16px;
-    flex-wrap: wrap;
     gap: 10px;
   }
-  .chat-head > div {
-    flex-basis: calc(100% - 105px);
-  }
   .chat-head > .room-invite-button,
-  .chat-head > .room-leave-button {
-    flex: 1;
+  .chat-head > .room-leave-button,
+  .chat-head > .chat-back-button {
+    flex: 0 0 auto;
     justify-content: center;
     min-height: 44px;
+    white-space: nowrap;
   }
   .messages {
     padding: 20px;
@@ -3418,7 +3418,8 @@ dialog[open]::backdrop {
   .chat-head h2 {
     font-size: 17px;
   }
-  .room-invite-button span {
+  .room-invite-button span,
+  .chat-back-button span {
     display: none;
   }
   .chat-head .icon-button {
@@ -4052,20 +4053,6 @@ select {
   letter-spacing: -1.4px;
   font-weight: 900;
   font-size: 32px;
-}
-.brand > span:first-child {
-  width: 35px;
-  height: 35px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--on-accent);
-  border: 2px solid var(--text);
-  box-shadow: 3px 3px 0 var(--shadow-ink);
-  transform: rotate(-6deg);
-}
-.brand .brand-dot,
-.mobile-brand span {
-  color: var(--text);
 }
 .sidebar-caption {
   letter-spacing: 0;
@@ -6051,19 +6038,10 @@ canvas {
     text-overflow: ellipsis;
     max-width: 100%;
   }
-  .chat-head {
-    align-items: flex-start;
-  }
-  .chat-head > div {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
   .chat-head > .room-invite-button,
   .chat-head > .room-leave-button,
   .chat-head > .chat-back-button {
-    flex: 1 1 0;
     min-height: 44px;
-    white-space: nowrap;
   }
   .conversation-row {
     flex-wrap: nowrap;
@@ -6829,7 +6807,6 @@ dialog .legal-consent input {
   text-align: center;
   color: var(--muted);
 }
-.quick-chat-disclosure .preset-avatar-picture,
 .quick-chat-disclosure .profile-picture-placeholder {
   width: 112px;
   height: 112px;
@@ -6949,7 +6926,6 @@ dialog .legal-consent input {
   .quick-chat-disclosure .shared-profile-picture figcaption {
     font-size: 10px;
   }
-  .quick-chat-disclosure .preset-avatar-picture,
   .quick-chat-disclosure .profile-picture-placeholder {
     width: 76px;
     height: 76px;

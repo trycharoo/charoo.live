@@ -251,8 +251,8 @@ export async function fixture() {
   };
 }
 
-// Fast-forward a quick chat's FR-12 milestones: every participant gets `count`
-// qualifying messages (5 = profile reveal, 10 = picture reveal).
+// Fast-forward a quick chat's FR-12 milestones to at least `count` exchanges
+// in total (5 = profile reveal, 15 = picture reveal), split across both people.
 export function qualifyQuickChat(
   f: Awaited<ReturnType<typeof fixture>>,
   roomId: string,
@@ -261,7 +261,7 @@ export function qualifyQuickChat(
   f.rooms.states
     .get(`charoo:${roomId}`)!
     .database.prepare(
-      "UPDATE charoo_participants SET data=json_set(data,'$.meaningful_count',?)",
+      "UPDATE charoo_participants SET data=json_set(data,'$.reply_count',?)",
     )
-    .run(count);
+    .run(Math.ceil(count / 2));
 }

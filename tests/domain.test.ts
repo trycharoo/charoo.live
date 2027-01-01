@@ -574,7 +574,7 @@ describe("Durable authorities and coordination", () => {
     qualifyQuickChat(f, match.roomId, 5);
     unwrap(await ask("PRIVATE"));
     expect(await ask("CONTACT")).toMatchObject({ ok: false, status: 403 });
-    qualifyQuickChat(f, match.roomId, 10);
+    qualifyQuickChat(f, match.roomId, 15);
     const req = unwrap(
       await f.app.command(a.actor, "social.create", {
         kind: "CONTACT",
@@ -963,7 +963,7 @@ describe("Durable authorities and coordination", () => {
     await matcher.match(a.actor);
     const match = unwrap(await matcher.match(b.actor));
     if (!("roomId" in match)) throw new Error("Expected match");
-    qualifyQuickChat(f, match.roomId, 10);
+    qualifyQuickChat(f, match.roomId, 15);
     const req = unwrap(
       await f.app.command(a.actor, "social.create", {
         kind: "CONTACT",

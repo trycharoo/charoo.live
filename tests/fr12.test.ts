@@ -41,6 +41,12 @@ async function send(chat: Chat, owner: Guest, count: number) {
     );
   }
 }
+// Alternate senders, starting with `first`: each message after the other
+// person's is one FR-12 exchange.
+async function talk(chat: Chat, messages: number, first = chat.a) {
+  for (let i = 0; i < messages; i++)
+    await send(chat, i % 2 === (first === chat.a ? 0 : 1) ? chat.a : chat.b, 1);
+}
 async function snapshot(chat: Chat, owner = chat.a) {
   return unwrap(await chat.room.command(owner.actor, "snapshot"));
 }
@@ -122,8 +128,7 @@ async function addPicture(f: Fixture, owner: Guest, value = 7) {
   return { ...picture, bytes: new Uint8Array(12).fill(value) };
 }
 async function makeEligible(chat: Chat) {
-  await send(chat, chat.a, 10);
-  await send(chat, chat.b, 10);
+  await talk(chat, 16);
 }
 
 describe("FR-12 quick-chat disclosure", () => {
@@ -136,8 +141,7 @@ describe("FR-12 quick-chat disclosure", () => {
           size: 10,
         });
     expect((await init()).ok).toBe(false);
-    await send(chat, chat.a, 5);
-    await send(chat, chat.b, 5);
+    await talk(chat, 6);
     await snapshot(chat);
     expect((await init()).ok).toBe(true);
   });
@@ -153,8 +157,7 @@ describe("FR-12 quick-chat disclosure", () => {
         .prepare("UPDATE users SET display_name=? WHERE id=?")
         .bind(name, owner.actor.userId)
         .run();
-    await send(chat, chat.a, 4);
-    await send(chat, chat.b, 4);
+    await talk(chat, 5);
     const names = async (owner: Guest) => {
       const snap = await snapshot(chat, owner);
       const list = unwrap(await chat.room.command(owner.actor, "messages"));
@@ -163,9 +166,8 @@ describe("FR-12 quick-chat disclosure", () => {
         senders: new Set(list.messages.map((m: any) => m.name)),
       };
     };
-    // Before both reach five, nobody is named.
+    // Before five exchanges, nobody is named.
     expect((await names(chat.b)).people).toEqual(["Stranger", "Stranger"]);
-    await send(chat, chat.a, 1);
     await send(chat, chat.b, 1);
     // Each person sees the other's name; their own stays "Stranger".
     const seenByB = await names(chat.b);
@@ -177,7 +179,7 @@ describe("FR-12 quick-chat disclosure", () => {
     expect(seenByA.people).not.toContain("Alex Rivera");
   });
 
-  it("shows a chosen premade avatar instead of the photo, and never serves that photo", async () => {
+  it("uses the profile photo in quick chat even when a premade avatar is saved for group rooms", async () => {
     const chat = await quickChat();
     await addPicture(chat.f, chat.a);
     await addPicture(chat.f, chat.b, 9);
@@ -195,33 +197,24 @@ describe("FR-12 quick-chat disclosure", () => {
         chat.a.actor.userId,
       )
       .run();
-    await send(chat, chat.a, 9);
-    await send(chat, chat.b, 9);
+    await talk(chat, 15);
     expect((await snapshot(chat, chat.b)).pictureSharing.participants).toEqual(
       [],
     );
-    await send(chat, chat.a, 1);
     await send(chat, chat.b, 1);
-    const seenByB = (await snapshot(chat, chat.b)).pictureSharing;
-    expect(
-      seenByB.participants.find((p: any) => p.id === chat.a.actor.userId),
-    ).toEqual({ id: chat.a.actor.userId, preset: "sneaker-shark" });
-    expect(seenByB.self.avatar).toBe("photo");
-    // A's photo is never retrievable, even by direct URL; B's photo still is.
-    expect(
-      (
-        await http(
-          chat.f,
-          `/rooms/${chat.roomId}/pictures/${chat.a.actor.userId}/content`,
-          chat.b,
-        )
-      ).status,
-    ).toBe(404);
-    const seenByA = (await snapshot(chat)).pictureSharing;
-    const bShown = seenByA.participants.find(
-      (p: any) => p.id === chat.b.actor.userId,
-    );
-    expect((await http(chat.f, bShown.url, chat.a)).status).toBe(200);
+    // Quick chat ignores the premade choice: both see the real photos.
+    for (const [viewer, owner] of [
+      [chat.b, chat.a],
+      [chat.a, chat.b],
+    ] as const) {
+      const shown = (
+        await snapshot(chat, viewer)
+      ).pictureSharing.participants.find(
+        (p: any) => p.id === owner.actor.userId,
+      );
+      expect(shown).not.toHaveProperty("preset");
+      expect((await http(chat.f, shown.url, viewer)).status).toBe(200);
+    }
   });
 
   it.each(["expired", "banned", "suspended"] as const)(
@@ -230,8 +223,7 @@ describe("FR-12 quick-chat disclosure", () => {
       const chat = await quickChat();
       await setProfile(chat.f, chat.a.actor, "public");
       await setProfile(chat.f, chat.b.actor, "public");
-      await send(chat, chat.a, 5);
-      await send(chat, chat.b, 5);
+      await talk(chat, 6);
       expect(
         (await snapshot(chat, chat.b)).participants.find(
           (p: any) => p.id === chat.a.actor.userId,
@@ -265,17 +257,19 @@ describe("FR-12 quick-chat disclosure", () => {
   );
 
   it.each([
-    [10, 0],
-    [10, 4],
-    [4, 5],
+    [10, 0, 0],
+    [10, 4, 0],
+    [0, 0, 5],
   ])(
-    "keeps ASL and picture invitations hidden with %i/%i messages",
-    async (a, b) => {
+    "keeps ASL and picture invitations hidden with %i/%i monologue messages and %i alternating",
+    async (a, b, alternating) => {
       const chat = await quickChat();
       await setProfile(chat.f, chat.a.actor, "public");
       await setProfile(chat.f, chat.b.actor, "public");
+      // Back-to-back messages from one person are not exchanges.
       await send(chat, chat.a, a);
       await send(chat, chat.b, b);
+      await talk(chat, alternating);
       for (const viewer of [chat.a, chat.b]) {
         const state = await snapshot(chat, viewer);
         expect(state.asl_revealed).toBe(false);
@@ -286,7 +280,7 @@ describe("FR-12 quick-chat disclosure", () => {
     },
   );
 
-  it("reveals ASL at five each regardless of visibility, without room-age or legacy setting gates", async () => {
+  it("reveals ASL at five exchanges regardless of visibility, without room-age or legacy setting gates", async () => {
     const chat = await quickChat();
     await setProfile(chat.f, chat.a.actor, "public");
     await setProfile(chat.f, chat.b.actor, "private");
@@ -302,8 +296,7 @@ describe("FR-12 quick-chat disclosure", () => {
       .prepare("UPDATE settings SET value=?")
       .bind(JSON.stringify(settings))
       .run();
-    await send(chat, chat.a, 5);
-    await send(chat, chat.b, 4);
+    await talk(chat, 5);
     expect((await snapshot(chat)).asl_revealed).toBe(false);
     await send(chat, chat.b, 1);
     const a = await snapshot(chat),
@@ -321,12 +314,11 @@ describe("FR-12 quick-chat disclosure", () => {
     expect(a.pictureSharing.participants).toEqual([]);
   });
 
-  it("normalizes an old early ASL reveal against the five-each requirement", async () => {
+  it("normalizes an old early ASL reveal against the five-exchange requirement", async () => {
     const chat = await quickChat();
     await setProfile(chat.f, chat.a.actor, "public");
     await setProfile(chat.f, chat.b.actor, "public");
-    await send(chat, chat.a, 1);
-    await send(chat, chat.b, 1);
+    await talk(chat, 2);
     const state = chat.f.rooms.states.get(`charoo:${chat.roomId}`)!;
     const meta = JSON.parse(
       state.database.prepare("SELECT data FROM charoo_meta").get()!
@@ -342,85 +334,81 @@ describe("FR-12 quick-chat disclosure", () => {
       expect(current.asl_revealed).toBe(false);
       expect(current.participants.every((p: any) => p.asl === null)).toBe(true);
     }
-    await send(chat, chat.a, 4);
-    await send(chat, chat.b, 4);
+    await talk(chat, 4);
     const current = await snapshot(chat);
     expect(current.asl_revealed).toBe(true);
     expect(current.participants.every((p: any) => p.asl !== null)).toBe(true);
   });
 
-  it("requires ten each for pictures even when one participant has sent twenty", async () => {
+  it("ignores legacy per-person message counts from before the exchange rule", async () => {
+    const chat = await quickChat();
+    chat.f.rooms.states
+      .get(`charoo:${chat.roomId}`)!
+      .database.prepare(
+        "UPDATE charoo_participants SET data=json_remove(json_set(data,'$.meaningful_count',10),'$.reply_count')",
+      )
+      .run();
+    const current = await snapshot(chat);
+    expect(current.asl_revealed).toBe(false);
+    expect(current.pictureSharing.eligible).toBe(false);
+    await talk(chat, 6);
+    expect((await snapshot(chat)).asl_revealed).toBe(true);
+  });
+
+  it("requires 15 exchanges for pictures even when one participant has sent twenty", async () => {
     const chat = await quickChat();
     await send(chat, chat.a, 20);
-    await send(chat, chat.b, 9);
+    await talk(chat, 14, chat.b);
     const state = await snapshot(chat);
     expect(state.asl_revealed).toBe(true);
     expect(state.pictureSharing.eligible).toBe(false);
     expect(state.pictureSharing.participants).toEqual([]);
   });
 
-  it("does not count stable-ID retries, repeated content, short messages, rapid sends or failed writes", async () => {
+  it("counts only replies: not openers, stable-ID retries, back-to-back messages or failed writes", async () => {
     const chat = await quickChat();
-    const text = "How has your day been so far?",
-      clientMessageId = crypto.randomUUID();
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
+    const message = (
+      owner: Guest,
+      text: string,
+      clientMessageId = crypto.randomUUID(),
+      replyTo?: string,
+    ) =>
+      chat.room.command(owner.actor, "message", {
         text,
         clientMessageId,
-      }),
-    );
-    const first = await snapshot(chat);
-    const progress = (state: any) =>
-      state.aslProgress.find((p: any) => p.id === chat.a.actor.userId).count;
-    expect(progress(first)).toBe(1);
-    vi.setSystemTime(Date.now() + 3001);
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
-        text,
-        clientMessageId,
-      }),
-    );
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
-        text: " HOW has your DAY been so far? ",
-        clientMessageId: crypto.randomUUID(),
-      }),
-    );
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
-        text: "hi",
-        clientMessageId: crypto.randomUUID(),
-      }),
-    );
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
-        text: "Here is a second distinct and meaningful sentence",
-        clientMessageId: crypto.randomUUID(),
-      }),
-    );
-    unwrap(
-      await chat.room.command(chat.a.actor, "message", {
-        text: "This immediate next sentence should not qualify",
-        clientMessageId: crypto.randomUUID(),
-      }),
-    );
+        ...(replyTo ? { replyTo } : {}),
+      });
+    // Counts are not in the snapshot (no hints), so read the room's own state.
+    const total = async () =>
+      chat.f.rooms.states
+        .get(`charoo:${chat.roomId}`)!
+        .database.prepare("SELECT data FROM charoo_participants")
+        .all()
+        .reduce(
+          (n: number, row: any) => n + (JSON.parse(row.data).reply_count ?? 0),
+          0,
+        );
+    const retry = crypto.randomUUID();
+    unwrap(await message(chat.a, "hi", retry));
+    unwrap(await message(chat.a, "hi", retry));
+    unwrap(await message(chat.a, "you there?"));
     expect(
-      await chat.room.command(chat.a.actor, "message", {
-        text: "This rejected reply cannot count toward a milestone",
-        clientMessageId: crypto.randomUUID(),
-        replyTo: crypto.randomUUID(),
-      }),
+      await message(chat.b, "failed", undefined, crypto.randomUUID()),
     ).toMatchObject({ ok: false });
-    expect(progress(await snapshot(chat))).toBe(2);
+    expect(await total()).toBe(0);
+    const reply = crypto.randomUUID();
+    unwrap(await message(chat.b, "hey", reply));
+    unwrap(await message(chat.b, "hey", reply));
+    unwrap(await message(chat.b, "ok"));
+    expect(await total()).toBe(1);
     expect((await snapshot(chat)).asl_revealed).toBe(false);
   });
 
-  it("shows both pictures automatically at ten each, with no consent step and not before", async () => {
+  it("shows both pictures automatically at 15 exchanges, with no consent step and not before", async () => {
     const chat = await quickChat();
     const aPicture = await addPicture(chat.f, chat.a);
     const bPicture = await addPicture(chat.f, chat.b, 9);
-    await send(chat, chat.a, 10);
-    await send(chat, chat.b, 9);
+    await talk(chat, 15);
     for (const viewer of [chat.a, chat.b]) {
       const early = await snapshot(chat, viewer);
       expect(early.pictureSharing.eligible).toBe(false);
@@ -457,7 +445,7 @@ describe("FR-12 quick-chat disclosure", () => {
     }
   });
 
-  it("notifies both at ten each when only one has a picture, without inventing a missing picture", async () => {
+  it("notifies both at 15 exchanges when only one has a picture, without inventing a missing picture", async () => {
     const chat = await quickChat();
     await addPicture(chat.f, chat.a);
     await makeEligible(chat);
@@ -543,7 +531,8 @@ describe("FR-12 quick-chat disclosure", () => {
             "snapshot",
           ),
         );
-        expect(fresh.aslProgress.every((p: any) => p.count === 0)).toBe(true);
+        expect(fresh.asl_revealed).toBe(false);
+        expect(fresh).not.toHaveProperty("aslProgress");
         expect(fresh.pictureSharing).toMatchObject({
           eligible: false,
           participants: [],

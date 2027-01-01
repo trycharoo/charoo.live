@@ -3,7 +3,7 @@ import { visualFixture, visualIds } from "./visual-fixture";
 
 const roomUrl = `/api/rooms/${visualIds.group}`;
 
-test("the profile form lets a person pick a premade avatar or their own photo for quick chat", async ({
+test("the profile form picks the default group room picture and says quick chat uses the photo", async ({
   page,
   context,
 }) => {
@@ -28,7 +28,7 @@ test("the profile form lets a person pick a premade avatar or their own photo fo
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("button", { name: "Your profile", exact: true })
     .click();
-  const group = page.getByRole("group", { name: "Quick chat picture" });
+  const group = page.getByRole("group", { name: "Group room picture" });
   await expect(group.getByRole("radio", { name: "My photo" })).toBeChecked();
   await expect(group.getByRole("radio")).toHaveCount(9);
   await group
@@ -39,7 +39,10 @@ test("the profile form lets a person pick a premade avatar or their own photo fo
   await expect(
     group.getByRole("radio", { name: "Sneaker Shark" }),
   ).toBeChecked();
-  await expect(page.getByText("Quick chat picture saved.")).toBeVisible();
+  await expect(page.getByText("Group room picture saved.")).toBeVisible();
+  await expect(
+    group.getByText("Quick chat always uses your profile picture."),
+  ).toBeVisible();
   // The visibility select is gone; the note explains where ASL shows.
   await expect(
     page.getByText(
@@ -54,81 +57,15 @@ test("the profile form lets a person pick a premade avatar or their own photo fo
   );
 });
 
-test("the profile card shows the stranger's premade avatar instead of a photo, and says which of yours is visible", async ({
-  page,
-  context,
-}) => {
-  await visualFixture(context);
-  const room = {
-    id: visualIds.group,
-    type: "STRANGER",
-    title: "Quick chat",
-    state: "OPEN",
-    online: 2,
-    asl_revealed: true,
-    participants: [
-      { id: visualIds.user, name: "Stranger", verified: true, asl: null },
-      {
-        id: visualIds.peer,
-        name: "Alex Rivera",
-        verified: true,
-        asl: { age: 31, gender: "Woman", region: "Manila" },
-      },
-    ],
-    aslProgress: [
-      { id: visualIds.user, count: 10 },
-      { id: visualIds.peer, count: 10 },
-    ],
-    pictureSharing: {
-      eligible: true,
-      self: { hasPicture: true, avatar: "banana-cat" },
-      participants: [{ id: visualIds.peer, preset: "sneaker-shark" }],
-    },
-  };
-  await page.route("**/api/match", (route) =>
-    route.fulfill({ json: { roomId: room.id } }),
-  );
-  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
-  await page.goto("/");
-  await page
-    .getByRole("navigation", { name: "Main navigation", exact: true })
-    .getByRole("button", { name: "Quick chat", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Find a conversation" }).click();
-  await page.getByRole("button", { name: "Start quick chat" }).click();
-  const card = page.getByLabel("Their profile", { exact: true });
-  await expect(
-    card.getByRole("img", { name: "Alex Rivera’s avatar" }),
-  ).toBeVisible();
-  // Images only: the character's name is never shown as text.
-  await expect(card).not.toContainText("Sneaker Shark");
-  await expect(card).not.toContainText("avatar");
-  await expect(card.locator("img")).toHaveCount(0);
-  await expect(
-    page.getByText("Your avatar is visible to them in this chat."),
-  ).toBeVisible();
-});
-
-test("starting a quick chat first asks for photo or premade avatar and saves the choice", async ({
+test("starting a quick chat says the profile picture is used and saves no avatar", async ({
   page,
   context,
 }) => {
   await visualFixture(context);
   const calls: string[] = [];
-  let saved: any;
   await page.route("**/api/me/profile", (route) => {
     calls.push("profile");
-    saved = route.request().postDataJSON();
-    return route.fulfill({
-      json: {
-        id: visualIds.user,
-        displayName: "Cora Lane",
-        verified: true,
-        role: "ADMIN",
-        status: "Online",
-        profile: saved,
-      },
-    });
+    return route.fallback();
   });
   await page.route("**/api/match", (route) => {
     calls.push("match");
@@ -140,16 +77,40 @@ test("starting a quick chat first asks for photo or premade avatar and saves the
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Find a conversation" }).click();
-  const dialog = page.getByRole("dialog", {
-    name: "How do you want to appear?",
-  });
+  const dialog = page.getByRole("dialog", { name: "Your profile picture" });
   await expect(dialog).toBeVisible();
   expect(calls).toEqual([]);
-  const group = dialog.getByRole("group", { name: "Your quick chat picture" });
-  await expect(group.getByRole("radio", { name: "My photo" })).toBeChecked();
-  await group.getByRole("radio", { name: "Banana Cat" }).check({ force: true });
+  await expect(
+    dialog.getByText("Quick chat uses your profile picture."),
+  ).toBeVisible();
+  // Premade avatars are only for group rooms.
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Start quick chat" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect.poll(() => calls).toEqual(["profile", "match"]);
-  expect(saved.quickChatAvatar).toBe("banana-cat");
+  await expect.poll(() => calls).toEqual(["match"]);
+});
+
+test("quick chat cannot start without a profile picture", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  await page.route("**/api/profile/picture", (route) =>
+    route.fulfill({ json: { picture: null, uploadAvailable: true } }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name: "Quick chat", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Find a conversation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Your profile picture" });
+  await expect(
+    dialog.getByText("Add a profile picture to use quick chat."),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Start quick chat" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Add one" }).click();
+  await expect(dialog).toHaveCount(0);
 });
