@@ -8,8 +8,7 @@ const image = Buffer.from(
   "base64",
 );
 const file = { name: "profile.png", mimeType: "image/png", buffer: image };
-const savedNotice =
-  "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.";
+const savedNotice = "Profile picture saved.";
 
 async function openProfile(page: Page) {
   await page.goto("/");

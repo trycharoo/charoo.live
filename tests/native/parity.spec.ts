@@ -34,6 +34,33 @@ async function identity(browser: Browser, verified = false, role = "USER") {
   await api("/presence", "POST", { status: "Online" });
   return { context, session, api };
 }
+// Quick chat requires a profile picture (FR-12); upload a tiny PNG.
+async function addPhoto(person: Awaited<ReturnType<typeof identity>>) {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAI0lEQVR4AYTIMQ0AAAwCwQYrNVYpdQ4rYeGTXw77Rx8TdRAAAAD//ztpTTIAAAAGSURBVAMA2psIEaykz3gAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const init = await person.api("/profile/picture/init", "POST", {
+    mime: "image/png",
+    size: png.length,
+  });
+  expect(init.status()).toBe(201);
+  const picture = await init.json();
+  const put = await person.context.request.put(`${base}${picture.url}`, {
+    data: png,
+    headers: {
+      Origin: base,
+      "X-CSRF-Token": person.session.csrf,
+      "Content-Type": "image/png",
+    },
+  });
+  expect(put.status()).toBe(204);
+  expect(
+    (
+      await person.api(`/profile/picture/${picture.id}/complete`, "POST", {})
+    ).status(),
+  ).toBe(200);
+}
 async function group(
   u: Awaited<ReturnType<typeof identity>>,
   title = "Native group",
@@ -340,6 +367,9 @@ test("concurrent room limits, matching, cancellation and contact acceptance", as
     );
     expect(creations.filter((r) => r.status() === 201)).toHaveLength(3);
     expect(creations.filter((r) => r.status() === 429)).toHaveLength(3);
+    expect((await a.api("/match", "POST", {})).status()).toBe(403);
+    await addPhoto(a);
+    await addPhoto(b);
     expect((await (await a.api("/match", "POST", {})).json()).queued).toBe(
       true,
     );
@@ -370,6 +400,7 @@ test("concurrent room limits, matching, cancellation and contact acceptance", as
     const results = await Promise.all(accepted.map((r) => r.json()));
     expect(new Set(results.map((r) => r.roomId)).size).toBe(1);
     expect(await (await a.api("/contacts")).json()).toHaveLength(1);
+    await addPhoto(waiting);
     await waiting.api("/match", "POST", {});
     expect((await waiting.api("/match", "DELETE")).status()).toBe(204);
     const contactRoom = results[0].roomId;
@@ -472,6 +503,8 @@ test("call consent, AI privacy, reports, audited evidence and staff permissions"
         })
       ).status(),
     ).toBe(200);
+    await addPhoto(a);
+    await addPhoto(b);
     await a.api("/match", "POST", {});
     const matched = await (await b.api("/match", "POST", {})).json();
     const roomId = matched.roomId;

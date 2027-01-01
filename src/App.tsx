@@ -6,10 +6,7 @@ import { ProfilePicture } from "./ProfilePicture";
 import { isPresetAvatar, PersonAvatar } from "./PresetAvatar";
 import { DistanceMap } from "./DistanceMap";
 import { QuickChatAvatarPicker } from "./QuickChatAvatarPicker";
-import {
-  QuickChatDisclosure,
-  QuickChatKeepChatting,
-} from "./QuickChatDisclosure";
+import { QuickChatDisclosure } from "./QuickChatDisclosure";
 import { useTheme } from "./useTheme";
 import { Toast, type ToastMessage, type ToastTone } from "./Toast";
 import {
@@ -2083,16 +2080,10 @@ export function App() {
       });
       return;
     }
-    // Ask how they want to appear before each new quick chat.
-    setAvatarDraft(
-      isPresetAvatar(user.profile.quickChatAvatar)
-        ? user.profile.quickChatAvatar
-        : "photo",
-    );
+    // Remind them their profile picture is used before each new quick chat.
     setModal("quickAvatar");
   };
   const startQuickChat = async () => {
-    if (!(await saveQuickChatAvatar(avatarDraft))) return;
     setModal(null);
     act(async () => {
       await heartbeat();
@@ -3311,18 +3302,21 @@ export function App() {
                     />
                   </label>
                   <p className="form-note">
-                    Quick chat shows your name, age, sex and location after five
-                    messages each. Contacts always see them. In group rooms you
-                    choose what to show each time you join.
+                    Quick chat reveals your name, age, sex and location, then
+                    your profile picture, as the conversation goes on. Contacts
+                    always see them. In group rooms you choose what to show each
+                    time you join.
                   </p>
                   <QuickChatAvatarPicker
                     displayName={user.displayName}
                     value={avatarSaving ?? user.profile.quickChatAvatar}
                     photoVersion={photoVersion}
                     disabled={busy}
+                    legend="Group room picture"
+                    note="Your default when you join a group room. Quick chat always uses your profile picture."
                     onChange={(id) =>
                       saveQuickChatAvatar(id).then(
-                        (saved) => saved && notify("Quick chat picture saved."),
+                        (saved) => saved && notify("Group room picture saved."),
                       )
                     }
                   />
@@ -3451,8 +3445,11 @@ export function App() {
             </div>
             <div className="chat-layout">
               <div className="chat-main">
+                {/* FR-12: shown until the reveal, with no counts, so how close it is stays a mystery. */}
                 {active.type === "STRANGER" && user && !active.asl_revealed && (
-                  <QuickChatKeepChatting progress={active.aslProgress || []} />
+                  <p className="quick-chat-keep-chatting" role="status">
+                    Keep on chatting to reveal profile
+                  </p>
                 )}
                 {/* FR-12: pinned above the history so the reveal is seen, not buried under new messages. */}
                 {active.type === "STRANGER" && user && (
@@ -4383,7 +4380,7 @@ export function App() {
                 : modal === "newChat"
                   ? "Start a conversation"
                   : modal === "quickAvatar"
-                    ? "How do you want to appear?"
+                    ? "Your profile picture"
                     : modal === "email"
                       ? "Sign in to Charoo"
                       : modal === "joinProfile" || modal === "joinAs"
@@ -4509,21 +4506,35 @@ export function App() {
                 void startQuickChat();
               }}
             >
-              <p>
-                After ten messages each, the other person sees your picture. Use
-                your profile photo or pick a premade avatar.
-              </p>
-              <QuickChatAvatarPicker
-                displayName={user.displayName}
-                value={avatarDraft}
-                photoVersion={photoVersion}
-                disabled={busy}
-                legend="Your quick chat picture"
-                note=""
-                onChange={setAvatarDraft}
-              />
+              {/* FR-12: quick chat always shows the real profile picture; premade avatars are for group rooms. */}
+              <div className="quick-chat-photo-notice" role="status">
+                <PersonAvatar
+                  name={user.displayName}
+                  picture={myPhotoUrl ? { url: myPhotoUrl } : null}
+                />
+                <p>
+                  <strong>Quick chat uses your profile picture.</strong> The
+                  other person sees it as your conversation goes on. Premade
+                  avatars are only for group rooms.
+                </p>
+              </div>
+              {!myPhotoUrl && (
+                <p className="form-note" role="alert">
+                  Add a profile picture to use quick chat.{" "}
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      setModal(null);
+                      choosePage("profile");
+                    }}
+                  >
+                    Add one
+                  </button>
+                </p>
+              )}
               <DistanceSlider />
-              <button className="button" disabled={busy}>
+              <button className="button" disabled={busy || !myPhotoUrl}>
                 Start quick chat <ArrowRight size={16} />
               </button>
             </form>
@@ -4538,8 +4549,9 @@ export function App() {
               </p>
               <JoinProfileFields />
               <p className="form-note">
-                Age, sex and location are optional. Quick chat shows them after
-                five messages each; in group rooms you choose what to show.
+                Age, sex and location are optional. Quick chat reveals them as
+                the conversation goes on; in group rooms you choose what to
+                show.
               </p>
               <button
                 className="button"

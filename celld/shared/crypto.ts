@@ -72,35 +72,6 @@ export async function decrypt(value: string, key: string, roomId: string) {
     ),
   );
 }
-export const normalized = (s: string) =>
-  s.toLocaleLowerCase().replace(/\s+/g, " ").trim();
-export async function fingerprint(text: string, key: string, roomId: string) {
-  const k = await crypto.subtle.importKey(
-    "raw",
-    keyBytes(key),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.sign("HMAC", k, bytes(roomId + normalized(text))),
-    ),
-    (n) => n.toString(16).padStart(2, "0"),
-  ).join("");
-}
-export function meaningful(
-  text: string,
-  lastAt: string | null,
-  now = Date.now(),
-) {
-  const n = normalized(text);
-  return (
-    n.length >= 8 &&
-    new Set(n).size >= 4 &&
-    (!lastAt || now - Date.parse(lastAt) >= 3000)
-  );
-}
 export async function capabilityKey(key: string) {
   const k = await crypto.subtle.importKey(
     "raw",

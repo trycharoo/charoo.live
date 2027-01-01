@@ -9,15 +9,16 @@ import {
 
 type PictureStatus = { picture: { id: string; url: string } | null };
 
-// The picture a person shows in quick chat: their own profile photo or one of
-// the premade avatars. Controlled; the caller decides when to save the choice.
+// The picture a person shows in a group room: their own profile photo or one of
+// the premade avatars (quick chat always uses the photo). Controlled; the caller
+// decides when to save the choice.
 export function QuickChatAvatarPicker({
   displayName,
   value,
   onChange,
   disabled,
-  legend = "Quick chat picture",
-  note = "After ten messages each, the other person sees this.",
+  legend = "Group room picture",
+  note = "Members of the room see this.",
   photoVersion = 0,
 }: {
   displayName: string;

@@ -82,7 +82,7 @@ export function ProfilePicture({
       onUploaded?.();
       if (mounted.current)
         setNotice(
-          "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.",
+          "Profile picture saved.",
         );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);

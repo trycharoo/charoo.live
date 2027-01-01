@@ -92,6 +92,20 @@ export async function visualFixture(context: BrowserContext, signedIn = true) {
       method = route.request().method();
     let response: any = {};
     if (path === "/api/auth/providers") response = { google: true };
+    // Quick chat requires a profile picture (FR-12), so the fixture user has one.
+    else if (path === "/api/profile/picture")
+      response = {
+        picture: {
+          id: "60000000-0000-4000-8000-0000000000ff",
+          url: "/api/profile/picture/content",
+        },
+        uploadAvailable: true,
+      };
+    else if (path === "/api/profile/picture/content")
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#e8dbca"/></svg>',
+      });
     else if (path === "/api/me") {
       if (!signedIn)
         return route.fulfill({

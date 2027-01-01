@@ -49,15 +49,15 @@ async function openQuickChat(page: Page) {
   await expect(page.locator(".chat")).toBeVisible();
 }
 
-test("a keep-chatting hint replaces the progress bar and ASL appears after both qualify", async ({
+test("a count-free keep-chatting banner shows until the reveal, then ASL appears", async ({
   page,
   context,
 }) => {
   await visualFixture(context);
   const room = snapshot({ count: 0 });
   room.asl_revealed = false;
-  room.aslProgress[0].count = 2;
-  room.aslProgress[1].count = 3;
+  room.aslProgress[0].count = 1;
+  room.aslProgress[1].count = 1;
   await page.route("**/api/match", (route) =>
     route.fulfill({ json: { roomId: room.id } }),
   );
@@ -66,24 +66,27 @@ test("a keep-chatting hint replaces the progress bar and ASL appears after both 
   const hint = page.getByText("Keep on chatting to reveal profile", {
     exact: true,
   });
-  // No bar at all, and no hint before either participant reaches five.
+  // From the first message the banner is there, with no bar and no counts.
   await expect(page.getByLabel("ASL reveal progress")).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
-  await expect(hint).toHaveCount(0);
-  // One participant reaches five: both are nudged to keep chatting.
-  room.aslProgress[1].count = 5;
+  await expect(hint).toBeVisible();
+  await expect(page.locator(".chat-main")).not.toContainText(
+    /\d+\s*(more|left|\/\s*5)/i,
+  );
+  room.aslProgress[1].count = 2;
   await page
     .getByRole("textbox", { name: "Message", exact: true })
     .fill("Another hello for you");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText("Another hello for you")).toBeVisible();
   await expect(hint).toBeVisible();
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.locator(".quick-chat-disclosure")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Show my profile picture" }),
   ).toHaveCount(0);
-  // Both reach five: the hint goes away and the permitted ASL is shown.
-  room.aslProgress[0].count = 5;
+  // Five exchanges: the banner goes away and the permitted ASL is shown.
+  room.aslProgress[0].count = 3;
   room.asl_revealed = true;
   room.participants[0].asl = { age: 27, gender: "Man", region: "Cebu" };
   room.participants[1].name = "Alex Rivera";
@@ -99,10 +102,9 @@ test("a keep-chatting hint replaces the progress bar and ASL appears after both 
   await expect(card).toContainText(/Age:\s*31/);
   await expect(card).toContainText(/Sex:\s*Woman/);
   await expect(card).toContainText(/Location:\s*Manila/);
-  // Before ten each, the picture slot only invites them to keep chatting.
-  await expect(card).toContainText(
-    "Keep chatting to see their profile picture.",
-  );
+  // Before the picture reveal there is no picture slot and no hint.
+  await expect(card).not.toContainText("Keep chatting");
+  await expect(card.locator("figure")).toHaveCount(0);
   await expect(card.getByRole("img")).toHaveCount(0);
   // Your own ASL is never echoed back to you, in the card or the member list.
   await expect(page.getByText("Age 27")).toHaveCount(0);
@@ -273,7 +275,7 @@ test("a sent message is reconciled in its room after navigating away", async ({
   ).toHaveCount(1);
 });
 
-test("the picture slot invites chatting, then shows the stranger's picture automatically with no consent controls", async ({
+test("the picture slot stays hidden until the reveal, then shows the stranger's picture automatically with no consent controls", async ({
   page,
   context,
 }) => {
@@ -286,10 +288,9 @@ test("the picture slot invites chatting, then shows the stranger's picture autom
   await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
   await openQuickChat(page);
   const card = page.getByLabel("Their profile", { exact: true });
-  await expect(card).toContainText(
-    "Keep chatting to see their profile picture.",
-  );
-  // Ten each, but the stranger has no picture.
+  await expect(card).toBeVisible();
+  await expect(card.locator("figure")).toHaveCount(0);
+  // Reveal reached, but the stranger has no picture.
   room.pictureSharing.eligible = true;
   await page
     .getByRole("textbox", { name: "Message", exact: true })
@@ -373,10 +374,7 @@ test("profile picture upload waits for approval and restores the private preview
     buffer: Buffer.from([1, 2, 3, 4]),
   });
   await expect(
-    page.getByText(
-      "Profile picture saved. Quick chat shows it after ten messages each unless you pick an avatar.",
-      { exact: true },
-    ),
+    page.getByText("Profile picture saved.", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByAltText("Your private profile picture"),

@@ -17,6 +17,7 @@ import {
   cursor,
 } from "../../shared/data";
 import { hash } from "../../shared/crypto";
+import { currentPicture } from "../profile-pictures/state";
 import { unwrap, requireThat } from "../../shared/errors";
 import {
   actor,
@@ -74,16 +75,23 @@ function approxLocation(c: HttpContext) {
     : null;
 }
 export function roomRoutes(app: Hono<HttpEnv>) {
-  app.post("/api/match", body(matchSchema), async (c) =>
-    c.json(
+  app.post("/api/match", body(matchSchema), async (c) => {
+    const who = actor(c);
+    // FR-12: quick chat always shows the real profile picture, so it needs one.
+    requireThat(
+      await currentPicture(c.env, who.userId),
+      403,
+      "Add a profile picture to use quick chat",
+    );
+    return c.json(
       unwrap(
-        await c.env.MATCHER.getByName("charoo").match(actor(c), {
+        await c.env.MATCHER.getByName("charoo").match(who, {
           maxKm: c.get("input").maxKm,
           at: approxLocation(c),
         }),
       ),
-    ),
-  );
+    );
+  });
   // The person's own approximate location, for the distance map.
   app.get("/api/match/location", (c) => {
     actor(c);

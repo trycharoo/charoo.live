@@ -1212,12 +1212,6 @@ dialog label {
   margin: 0;
   font-weight: 600;
 }
-.preset-avatar-picture {
-  display: block;
-  width: 128px;
-  height: 128px;
-  max-width: 100%;
-}
 .avatar-choice {
   border: 0;
   margin: 0;
@@ -1289,6 +1283,14 @@ dialog label {
 .quick-avatar-form {
   display: grid;
   gap: 14px;
+}
+.quick-chat-photo-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.quick-chat-photo-notice p {
+  margin: 0;
 }
 .profile-picture-placeholder {
   display: grid;
@@ -6805,7 +6807,6 @@ dialog .legal-consent input {
   text-align: center;
   color: var(--muted);
 }
-.quick-chat-disclosure .preset-avatar-picture,
 .quick-chat-disclosure .profile-picture-placeholder {
   width: 112px;
   height: 112px;
@@ -6925,7 +6926,6 @@ dialog .legal-consent input {
   .quick-chat-disclosure .shared-profile-picture figcaption {
     font-size: 10px;
   }
-  .quick-chat-disclosure .preset-avatar-picture,
   .quick-chat-disclosure .profile-picture-placeholder {
     width: 76px;
     height: 76px;
