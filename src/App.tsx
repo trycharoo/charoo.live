@@ -3398,7 +3398,7 @@ export function App() {
                 aria-label="Back to rooms"
                 onClick={() => choosePage(page, false)}
               >
-                <ChevronLeft size={18} /> Back
+                <ChevronLeft size={18} /> <span>Back</span>
               </button>
               <div>
                 <h2>

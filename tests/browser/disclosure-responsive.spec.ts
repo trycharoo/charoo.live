@@ -94,6 +94,15 @@ for (const viewport of sizes) {
     const card = page.getByLabel("Quick chat sharing", { exact: true });
     await expect(card).toContainText("Your profile picture is visible to them");
     await noOverflow(page);
+    // Next sits beside the title, not as a full-width bar on its own row.
+    const next = await page
+      .locator(".chat-head .room-leave-button")
+      .boundingBox();
+    const title = await page.locator(".chat-head h2").boundingBox();
+    expect(next!.width).toBeLessThan(viewport.width / 2);
+    expect(
+      Math.abs(next!.y + next!.height / 2 - (title!.y + title!.height / 2)),
+    ).toBeLessThan(12);
     expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
       true,
     );
