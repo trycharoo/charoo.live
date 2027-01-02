@@ -89,6 +89,7 @@
   "vars": {
     "NODE_ENV": "production",
     "WEB_ORIGIN": "https://chat.charoo.live",
+    "LIVEKIT_URL": "wss://charoo-webrtc-1ydgieo0.livekit.cloud",
   },
   "previews": {
     "durable_objects": {
