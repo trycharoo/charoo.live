@@ -7085,3 +7085,41 @@ dialog .legal-consent input {
     transition: none;
   }
 }
+/* FR-12: the revealed picture opens full size. */
+.quick-chat-disclosure .picture-view-button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: 4px;
+}
+.picture-viewer {
+  position: fixed;
+  width: auto;
+  max-width: min(92vw, 640px);
+  /* Keeps Close reachable while the photo is still loading. */
+  min-width: 160px;
+  min-height: 160px;
+  padding: 0;
+  overflow: hidden;
+}
+/* Outranks the 112px square card rules, since the dialog sits inside the card's figure. */
+.quick-chat-disclosure .shared-profile-picture .picture-viewer img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 85dvh;
+  aspect-ratio: auto;
+  object-fit: contain;
+  outline: 0;
+  border: 0;
+  border-radius: 0;
+}
+.picture-viewer .icon-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--panel);
+}
