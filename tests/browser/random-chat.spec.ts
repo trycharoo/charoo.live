@@ -308,7 +308,7 @@ test("the partner left behind by Next can request a reconnect and the peer can a
           last_chatted_at: "2026-11-01T08:00:00.000Z",
           archived_at: "2026-11-01T08:00:00.000Z",
           expires_at: "2026-11-01T08:10:00.000Z",
-          reconnectable: true,
+          grace_over: 0,
           reconnect_state: sent ? "PENDING" : null,
         },
       ],
@@ -336,6 +336,64 @@ test("the partner left behind by Next can request a reconnect and the peer can a
   await page.screenshot({ path: ".context/reconnect-after.png" });
   await notice.getByRole("button", { name: "Accept" }).click();
   await expect.poll(() => responses).toEqual([{ accept: true }]);
+});
+
+test("a guest is asked to verify to reconnect, and an archived chat asks for payment", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context, true, false);
+  await page.route("**/api/requests", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "30000000-0000-4000-8000-000000000010",
+          requester_id: visualIds.peer,
+          display_name: "Milo Hart",
+          kind: "RECONNECT",
+          state: "PENDING",
+          created_at: "2026-11-01T08:00:00.000Z",
+          expires_at: "9999-12-31T23:59:59.999Z",
+        },
+      ],
+    }),
+  );
+  const row = (n: number, name: string, graceOver: number) => ({
+    archive_id: `20000000-0000-4000-8000-00000000001${n}`,
+    id: `10000000-0000-4000-8000-00000000001${n}`,
+    display_name: name,
+    last_chatted_at: "2026-11-01T08:00:00.000Z",
+    archived_at: "2026-11-01T08:00:00.000Z",
+    expires_at: "2026-11-02T08:00:00.000Z",
+    grace_over: graceOver,
+    reconnect_state: null,
+  });
+  await page.route("**/api/quick-chat-history", (route) =>
+    route.fulfill({ json: [row(1, "Ana Cruz", 0), row(2, "Ben Sy", 1)] }),
+  );
+  await page.goto("/");
+  await page.getByText("Past quick chats", { exact: true }).click();
+  const [fresh, archived] = [
+    page.locator(".past-chat-row", { hasText: "Ana Cruz" }),
+    page.locator(".past-chat-row", { hasText: "Ben Sy" }),
+  ];
+  await expect(archived.locator(".past-chat-reconnect")).toHaveText(
+    "Pay to reconnect",
+  );
+  await expect(archived.locator(".past-chat-reconnect")).toBeDisabled();
+  await expect(archived).toContainText("Archived");
+  await expect(
+    page.locator(".reconnect-notice").getByRole("button", {
+      name: "Verify to accept",
+    }),
+  ).toBeVisible();
+  await page.screenshot({ path: ".context/reconnect-guest.png" });
+  const verify = fresh.locator(".past-chat-reconnect");
+  await expect(verify).toHaveText("Verify to reconnect");
+  await verify.click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in to Charoo" }),
+  ).toBeVisible();
 });
 
 test("Quick chat returns to an open match instead of starting a new search", async ({

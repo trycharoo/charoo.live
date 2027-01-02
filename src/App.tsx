@@ -3116,9 +3116,13 @@ export function App() {
                       <span className="reconnect-notice-actions">
                         <button
                           className="button small"
-                          onClick={() => respondRequest(request.id, true)}
+                          onClick={() =>
+                            user.verified
+                              ? respondRequest(request.id, true)
+                              : setModal("signIn")
+                          }
                         >
-                          Accept
+                          {user.verified ? "Accept" : "Verify to accept"}
                         </button>
                         <button
                           className="text-button"
@@ -3197,45 +3201,51 @@ export function App() {
                         <span className="conversation-copy">
                           <strong>{match.display_name}</strong>
                           <small>
-                            Expires{" "}
-                            {new Date(match.expires_at).toLocaleString([], {
-                              month: "short",
-                              day: "numeric",
-                              hour: "numeric",
-                              minute: "2-digit",
-                            })}
+                            {match.grace_over
+                              ? "Archived"
+                              : `Free reconnect until ${new Date(
+                                  match.expires_at,
+                                ).toLocaleString([], {
+                                  month: "short",
+                                  day: "numeric",
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                })}`}
                           </small>
                         </span>
                         <button
                           className="button secondary small past-chat-reconnect"
                           disabled={
-                            !user.verified ||
-                            !match.reconnectable ||
-                            Boolean(match.reconnect_state)
+                            Boolean(match.reconnect_state) ||
+                            Boolean(match.grace_over)
                           }
                           title={
-                            !user.verified
-                              ? "Verify your account before reconnecting"
-                              : !match.reconnectable
-                                ? "Reconnect is unavailable for this account"
-                                : match.reconnect_state === "PENDING"
-                                  ? "Waiting for them to accept"
-                                  : match.reconnect_state
-                                    ? "This reconnect request is closed"
+                            match.reconnect_state === "PENDING"
+                              ? "Waiting for them to accept"
+                              : match.reconnect_state
+                                ? "This reconnect request is closed"
+                                : match.grace_over
+                                  ? "The free 24-hour reconnect has ended. Paid reconnect is coming soon."
+                                  : !user.verified
+                                    ? "Verify your account with Google to reconnect"
                                     : `Ask ${match.display_name} to chat again`
                           }
-                          onClick={() => reconnect(match.id)}
+                          onClick={() =>
+                            user.verified
+                              ? reconnect(match.id)
+                              : setModal("signIn")
+                          }
                         >
-                          {!user.verified
-                            ? "Verify to reconnect"
-                            : !match.reconnectable
-                              ? "Unavailable"
-                              : match.reconnect_state === "PENDING"
-                                ? "Request sent"
-                                : match.reconnect_state === "ACCEPTED"
-                                  ? "Reconnected"
-                                  : match.reconnect_state
-                                    ? "Declined"
+                          {match.reconnect_state === "PENDING"
+                            ? "Request sent"
+                            : match.reconnect_state === "ACCEPTED"
+                              ? "Reconnected"
+                              : match.reconnect_state
+                                ? "Declined"
+                                : match.grace_over
+                                  ? "Pay to reconnect"
+                                  : !user.verified
+                                    ? "Verify to reconnect"
                                     : "Reconnect"}
                         </button>
                       </article>

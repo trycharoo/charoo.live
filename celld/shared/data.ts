@@ -244,3 +244,6 @@ export async function audit(
 ) {
   await auditStatement(env, actor, action, target, details).run();
 }
+// A quick-chat archive's `expires_at` ends the free 24-hour reconnect grace
+// period; the row stays listed (pay to reconnect) until 7 days after Next.
+export const ARCHIVE_KEEP_MS = 6 * 24 * 60 * 60 * 1000;

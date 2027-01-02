@@ -233,7 +233,7 @@ test("quick-chat reveal crops like the profile picture and replaced pictures nev
     await exchange(a, b, roomId, 6, 15);
     const revealed = (who: Person) =>
       who.page.locator(
-        ".quick-chat-disclosure .shared-profile-picture.revealed img",
+        ".quick-chat-disclosure .shared-profile-picture.revealed > button img",
       );
     await framedLikeAvatar(revealed(a), 2);
     await looksLike(revealed(a), RED);
