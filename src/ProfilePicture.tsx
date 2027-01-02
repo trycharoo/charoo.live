@@ -157,7 +157,7 @@ export function ProfilePicture({
           {status?.picture ? (
             <img
               className="profile-picture-preview"
-              src={`${status.picture.url}?v=${encodeURIComponent(status.picture.id)}`}
+              src={status.picture.url}
               alt="Your private profile picture"
             />
           ) : (

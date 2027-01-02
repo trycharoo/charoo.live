@@ -6847,10 +6847,12 @@ dialog .legal-consent input {
   border: 2px solid var(--text);
   border-radius: 4px;
 }
-/* Real photos keep their own aspect ratio; never crop what the person shared. */
+/* Framed like the profile picture: a square the photo fills, centre-cropped. */
 .quick-chat-disclosure .shared-profile-picture img {
-  max-width: 112px;
-  max-height: 112px;
+  width: 112px;
+  max-height: none;
+  aspect-ratio: 1;
+  object-fit: cover;
   border: 0;
   outline: 2px solid var(--text);
   border-radius: 4px;
@@ -6964,8 +6966,7 @@ dialog .legal-consent input {
     height: 76px;
   }
   .quick-chat-disclosure .shared-profile-picture img {
-    max-width: 76px;
-    max-height: 76px;
+    width: 76px;
   }
   .quick-chat-disclosure .stranger-profile-fields {
     gap: 6px;

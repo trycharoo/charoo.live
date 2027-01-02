@@ -63,7 +63,7 @@ export function QuickChatAvatarPicker({
             ) : photo ? (
               <img
                 className="avatar avatar-choice-photo"
-                src={`${photo.url}?v=${encodeURIComponent(photo.id)}`}
+                src={photo.url}
                 alt=""
               />
             ) : (

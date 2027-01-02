@@ -67,11 +67,12 @@ describe("crawler request gateway", () => {
       run_worker_first: true,
       not_found_handling: "single-page-application",
     });
+    // LIVEKIT_URL is the public server address; the LiveKit key/secret stay secrets.
     expect(config.vars).toEqual({
       NODE_ENV: "production",
       WEB_ORIGIN: "https://chat.charoo.live",
+      LIVEKIT_URL: "wss://charoo-webrtc-1ydgieo0.livekit.cloud",
     });
-    expect(Object.keys(config.vars).sort()).toEqual(["NODE_ENV", "WEB_ORIGIN"]);
     expect(config.secrets).toBeUndefined();
     expect(config.previews.durable_objects.bindings).toEqual(
       config.durable_objects.bindings,

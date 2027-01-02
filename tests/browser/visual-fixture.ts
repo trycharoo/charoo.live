@@ -97,7 +97,7 @@ export async function visualFixture(context: BrowserContext, signedIn = true) {
       response = {
         picture: {
           id: "60000000-0000-4000-8000-0000000000ff",
-          url: "/api/profile/picture/content",
+          url: "/api/profile/picture/content?pictureId=60000000-0000-4000-8000-0000000000ff",
         },
         uploadAvailable: true,
       };

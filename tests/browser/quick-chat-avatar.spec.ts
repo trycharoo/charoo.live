@@ -105,7 +105,9 @@ test("quick chat without a profile picture lets them upload it in the quick chat
   await page.route("**/api/profile/picture", (route) =>
     route.fulfill({
       json: {
-        picture: saved ? { id, url: "/api/profile/picture/content" } : null,
+        picture: saved
+          ? { id, url: `/api/profile/picture/content?pictureId=${id}` }
+          : null,
         uploadAvailable: true,
       },
     }),
@@ -164,12 +166,16 @@ test("quick chat without a profile picture lets them upload it in the quick chat
     dialog.getByText("Quick chat uses your profile picture."),
   ).toBeVisible();
   // The 2x3 photo was center-cropped to a square JPEG before upload.
-  const size = await page.evaluate(async (b64) => {
-    const bitmap = await createImageBitmap(
-      await (await fetch(`data:image/jpeg;base64,${b64}`)).blob(),
-    );
-    return [bitmap.width, bitmap.height];
-  }, uploaded!.toString("base64"));
+  // A Blob, not a data: URL fetch, which the built app's CSP blocks.
+  const size = await page.evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(
+        new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }),
+      );
+      return [bitmap.width, bitmap.height];
+    },
+    [...uploaded!],
+  );
   expect(size).toEqual([2, 2]);
   await dialog.getByRole("button", { name: "Start quick chat" }).click();
   await expect.poll(() => calls).toEqual(["match"]);

@@ -114,7 +114,10 @@ describe("direct private profile image upload", () => {
       expect(
         await (await http(f, owner, "/profile/picture")).json(),
       ).toMatchObject({
-        picture: { id: picture.id, url: "/api/profile/picture/content" },
+        picture: {
+          id: picture.id,
+          url: `/api/profile/picture/content?pictureId=${picture.id}`,
+        },
         uploadAvailable: true,
       });
       const content = await http(f, owner, "/profile/picture/content");

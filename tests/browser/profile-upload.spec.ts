@@ -67,7 +67,10 @@ test("profile photo saves in order and waits for the backend before showing succ
     return route.fulfill({
       json: {
         picture: saved
-          ? { id: pictureId, url: "/api/profile/picture/content" }
+          ? {
+              id: pictureId,
+              url: `/api/profile/picture/content?pictureId=${pictureId}`,
+            }
           : null,
         uploadAvailable: true,
       },
@@ -110,7 +113,10 @@ test("profile photo saves in order and waits for the backend before showing succ
   await expect(page.getByText(savedNotice, { exact: true })).toBeVisible();
   await expect(
     page.getByAltText("Your private profile picture"),
-  ).toHaveAttribute("src", `/api/profile/picture/content?v=${pictureId}`);
+  ).toHaveAttribute(
+    "src",
+    `/api/profile/picture/content?pictureId=${pictureId}`,
+  );
   await expect(
     page.getByRole("button", { name: "Change profile picture", exact: true }),
   ).toBeEnabled();
@@ -142,7 +148,7 @@ test("a failed replacement keeps the previous photo and can be retried", async (
       json: {
         picture: {
           id: saved ? pictureId : previousId,
-          url: "/api/profile/picture/content",
+          url: `/api/profile/picture/content?pictureId=${saved ? pictureId : previousId}`,
         },
         uploadAvailable: true,
       },
@@ -167,7 +173,10 @@ test("a failed replacement keeps the previous photo and can be retried", async (
   );
   await expect(
     page.getByAltText("Your private profile picture"),
-  ).toHaveAttribute("src", `/api/profile/picture/content?v=${previousId}`);
+  ).toHaveAttribute(
+    "src",
+    `/api/profile/picture/content?pictureId=${previousId}`,
+  );
   await expect(page.getByText(savedNotice, { exact: true })).toHaveCount(0);
   await expect(picker).toBeEnabled();
   await picker.setInputFiles(file);
@@ -308,7 +317,10 @@ test("the avatar supports keyboard selection and repeated successful photo repla
     route.fulfill({
       json: {
         picture: currentId
-          ? { id: currentId, url: "/api/profile/picture/content" }
+          ? {
+              id: currentId,
+              url: `/api/profile/picture/content?pictureId=${currentId}`,
+            }
           : null,
         uploadAvailable: true,
       },
@@ -348,7 +360,7 @@ test("the avatar supports keyboard selection and repeated successful photo repla
       card.getByAltText("Your private profile picture"),
     ).toHaveAttribute(
       "src",
-      `/api/profile/picture/content?v=${index === 0 ? pictureId : previousId}`,
+      `/api/profile/picture/content?pictureId=${index === 0 ? pictureId : previousId}`,
     );
   }
   expect(initialized).toBe(2);

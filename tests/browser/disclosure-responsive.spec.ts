@@ -111,8 +111,10 @@ for (const viewport of sizes) {
     ).toHaveCount(0);
     const shared = page.getByAltText("Stranger’s profile picture");
     await expect(shared).toHaveJSProperty("naturalWidth", 640);
+    // Cropped into a square like the profile picture, not letterboxed at 4:1.
     const dimensions = await shared.boundingBox();
-    expect(dimensions!.width / dimensions!.height).toBeCloseTo(4, 0);
+    expect(dimensions!.width / dimensions!.height).toBeCloseTo(1, 1);
+    await expect(shared).toHaveCSS("object-fit", "cover");
     await expect
       .poll(async () => {
         const composer = await page.locator(".composer").boundingBox();
@@ -143,7 +145,10 @@ for (const viewport of sizes) {
     await page.route("**/api/profile/picture", (route) =>
       route.fulfill({
         json: {
-          picture: { id: pictureId, url: "/api/profile/picture/content" },
+          picture: {
+            id: pictureId,
+            url: `/api/profile/picture/content?pictureId=${pictureId}`,
+          },
           uploadAvailable: true,
         },
       }),

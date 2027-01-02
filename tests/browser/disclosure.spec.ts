@@ -352,7 +352,10 @@ test("profile picture upload waits for approval and restores the private preview
     route.fulfill({
       json: {
         picture: saved
-          ? { id: pictureId, url: "/api/profile/picture/content" }
+          ? {
+              id: pictureId,
+              url: `/api/profile/picture/content?pictureId=${pictureId}`,
+            }
           : null,
         uploadAvailable: true,
       },
@@ -394,7 +397,10 @@ test("profile picture upload waits for approval and restores the private preview
   ).toBeVisible();
   await expect(
     page.getByAltText("Your private profile picture"),
-  ).toHaveAttribute("src", `/api/profile/picture/content?v=${pictureId}`);
+  ).toHaveAttribute(
+    "src",
+    `/api/profile/picture/content?pictureId=${pictureId}`,
+  );
   expect(operations).toEqual(["init", "upload", "approve"]);
 });
 
@@ -407,7 +413,10 @@ test("a rejected picture upload keeps the existing picture and allows retry", as
   await page.route("**/api/profile/picture", (route) =>
     route.fulfill({
       json: {
-        picture: { id: pictureId, url: "/api/profile/picture/content" },
+        picture: {
+          id: pictureId,
+          url: `/api/profile/picture/content?pictureId=${pictureId}`,
+        },
         uploadAvailable: true,
       },
     }),
