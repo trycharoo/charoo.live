@@ -637,6 +637,16 @@ test("at the profile reveal their picture shows blurred, lighter at 10, then sha
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(card.getByAltText("Stranger’s profile picture")).toBeVisible();
   await expect(card.locator("img.blurred-picture")).toHaveCount(0);
+  // The revealed picture opens full size and closes again.
+  await card
+    .getByRole("button", { name: "View Stranger’s profile picture" })
+    .click();
+  const viewer = page.getByRole("dialog", {
+    name: "Stranger’s profile picture",
+  });
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await expect(viewer).toBeHidden();
   await expect(
     page.getByText("Your profile picture is visible to them in this chat."),
   ).toBeVisible();

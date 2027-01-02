@@ -53,7 +53,13 @@ export const roomPersonaSchema = z.object({
 });
 export type RoomPersona = z.infer<typeof roomPersonaSchema>;
 // Quick-chat distance limit in km; null means anywhere.
-// Optional age range: null bound means open-ended.
+// Optional age range: null bound means open-ended (18 or 120). A range narrower
+// than MATCH_AGE_MIN_SPAN years would tell a match the other person's age
+// before the FR-12 five-exchange reveal, so it is rejected.
+export const MATCH_AGE_MIN_SPAN = 5;
+export const matchAgeRangeOk = (min: number | null, max: number | null) =>
+  (min == null && max == null) ||
+  (max ?? 120) - (min ?? 18) >= MATCH_AGE_MIN_SPAN;
 const matchAge = z.number().int().min(18).max(120).nullable().default(null);
 export const matchSchema = z
   .object({
@@ -61,8 +67,8 @@ export const matchSchema = z
     minAge: matchAge,
     maxAge: matchAge,
   })
-  .refine((m) => m.minAge == null || m.maxAge == null || m.minAge <= m.maxAge, {
-    message: "minAge must not exceed maxAge",
+  .refine((m) => matchAgeRangeOk(m.minAge, m.maxAge), {
+    message: `The age range must span at least ${MATCH_AGE_MIN_SPAN} years`,
   });
 // Bump when /terms.html or /privacy.html change materially; recorded with each consent.
 export const LEGAL_VERSION = "2026-12-16";

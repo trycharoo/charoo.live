@@ -1,4 +1,5 @@
-import { Eye, ImageOff, Lock, UserPlus } from "lucide-react";
+import { useRef } from "react";
+import { Eye, ImageOff, Lock, UserPlus, X } from "lucide-react";
 
 export interface PictureSharing {
   eligible: boolean;
@@ -44,6 +45,7 @@ export function QuickChatDisclosure({
   const peerName = other?.name || "Stranger";
   // Delivered from 5 exchanges; shown blurred until `eligible` (15).
   const shared = sharing?.participants.find((person) => person.id !== userId);
+  const viewer = useRef<HTMLDialogElement>(null);
   // FR-12 stage 1: nothing is delivered yet, so the blur is decorative placeholder text only.
   if (!aslRevealed)
     return (
@@ -129,7 +131,35 @@ export function QuickChatDisclosure({
         {sharing?.eligible && (
           <figure className="shared-profile-picture revealed">
             {shared ? (
-              <img src={shared.url} alt={`${peerName}’s profile picture`} />
+              <>
+                <button
+                  type="button"
+                  className="picture-view-button"
+                  aria-label={`View ${peerName}’s profile picture`}
+                  onClick={() => viewer.current?.showModal()}
+                >
+                  <img src={shared.url} alt={`${peerName}’s profile picture`} />
+                </button>
+                {/* Backdrop click closes: the dialog itself has no padding, so only the backdrop hits it. */}
+                <dialog
+                  ref={viewer}
+                  className="picture-viewer"
+                  aria-label={`${peerName}’s profile picture`}
+                  onClick={(e) =>
+                    e.target === e.currentTarget && e.currentTarget.close()
+                  }
+                >
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Close"
+                    onClick={() => viewer.current?.close()}
+                  >
+                    <X size={20} />
+                  </button>
+                  <img src={shared.url} alt="" />
+                </dialog>
+              </>
             ) : (
               <>
                 <span

@@ -61,6 +61,8 @@ import {
 import {
   categories,
   QUICK_CHAT_SEARCH_TIMEOUT_MS,
+  MATCH_AGE_MIN_SPAN,
+  matchAgeRangeOk,
   type User,
   type Room,
   type Message,
@@ -332,18 +334,43 @@ const savedAge = (key: "minAge" | "maxAge"): number | null => {
 const matchSearch = () => {
   const minAge = savedAge("minAge"),
     maxAge = savedAge("maxAge");
-  // A reversed range would be rejected; drop the upper bound instead.
+  // The server rejects a too-narrow range; AgeRange warns, and the search
+  // runs without an age limit meanwhile.
+  const ok = matchAgeRangeOk(minAge, maxAge);
   return {
     maxKm: savedMaxKm(),
-    minAge,
-    maxAge: minAge != null && maxAge != null && maxAge < minAge ? null : maxAge,
+    minAge: ok ? minAge : null,
+    maxAge: ok ? maxAge : null,
   };
 };
+// One-tap ranges; each spans at least MATCH_AGE_MIN_SPAN years.
+const AGE_PRESETS: [number, number | null][] = [
+  [18, 25],
+  [26, 33],
+  [34, null],
+];
 function AgeRange() {
   const [ages, setAges] = useState(() => ({
     minAge: savedAge("minAge"),
     maxAge: savedAge("maxAge"),
   }));
+  const inRange = (v: number | null) =>
+    v == null || (Number.isInteger(v) && v >= 18 && v <= 120);
+  const valid = (a: typeof ages) =>
+    inRange(a.minAge) &&
+    inRange(a.maxAge) &&
+    matchAgeRangeOk(a.minAge, a.maxAge);
+  const ok = valid(ages);
+  const save = (next: typeof ages) => {
+    setAges(next);
+    // Store both bounds or neither, so the search matches the warning.
+    const store = valid(next);
+    for (const k of ["minAge", "maxAge"] as const) {
+      const n = next[k];
+      if (store && n != null) localStorage.setItem(`charoo.${k}`, String(n));
+      else localStorage.removeItem(`charoo.${k}`);
+    }
+  };
   const bound = (key: "minAge" | "maxAge", label: string) => (
     <label>
       {label}
@@ -353,13 +380,12 @@ function AgeRange() {
         min={18}
         max={120}
         placeholder="Any"
+        aria-invalid={!ok}
+        aria-describedby={ok ? undefined : "age-range-error"}
         value={ages[key] ?? ""}
         onChange={(e) => {
           const v = e.target.value === "" ? null : Number(e.target.value);
-          setAges((a) => ({ ...a, [key]: v }));
-          if (v != null && Number.isInteger(v) && v >= 18 && v <= 120)
-            localStorage.setItem(`charoo.${key}`, String(v));
-          else localStorage.removeItem(`charoo.${key}`);
+          save({ ...ages, [key]: v });
         }}
       />
     </label>
@@ -367,10 +393,35 @@ function AgeRange() {
   return (
     <fieldset className="age-range">
       <legend>Match age</legend>
+      <div className="distance-controls">
+        {AGE_PRESETS.map(([minAge, maxAge]) => {
+          const on = ages.minAge === minAge && ages.maxAge === maxAge;
+          return (
+            <button
+              key={minAge}
+              type="button"
+              className="button small secondary"
+              aria-pressed={on}
+              // Pressing the active preset clears the range.
+              onClick={() =>
+                save(on ? { minAge: null, maxAge: null } : { minAge, maxAge })
+              }
+            >
+              {maxAge ? `${minAge}–${maxAge}` : `${minAge}+`}
+            </button>
+          );
+        })}
+      </div>
       <div className="age-range-inputs">
         {bound("minAge", "From")}
         {bound("maxAge", "To")}
       </div>
+      {!ok && (
+        <small id="age-range-error" className="form-error" role="alert">
+          Make the range at least {MATCH_AGE_MIN_SPAN} years wide (ages 18–120).
+          Until then quick chat ignores age.
+        </small>
+      )}
       <small className="form-note">
         Both people's ranges apply. While a range is set, people who haven't
         added their age are skipped. Ages are self-reported.

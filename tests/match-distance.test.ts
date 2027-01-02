@@ -4,6 +4,7 @@ import { fixture } from "./runtime";
 import { app } from "../celld/http/app";
 import { unwrap } from "../celld/shared/errors";
 import { agesFit, withinReach } from "../celld/durable-objects/matcher";
+import { matchSchema } from "@charoo/contracts";
 
 const manila = { lat: 14.6, lon: 121.0 },
   quezonCity = { lat: 14.68, lon: 121.04 },
@@ -86,5 +87,52 @@ describe("Quick-chat age range", () => {
     expect(
       unwrap(await matcher.match(c.actor, { maxKm: null, at: null })),
     ).toMatchObject({ roomId: expect.any(String) });
+  });
+  it("matches by the server-side profile age", async () => {
+    const f = await fixture(),
+      [a, b, c] = [await f.guest(), await f.guest(), await f.guest()],
+      matcher = f.matcher.getByName("charoo");
+    const setAge = async (u: typeof a, age: number) => {
+      const row: any = await f.db
+        .prepare("SELECT profile FROM users WHERE id=?")
+        .bind(u.actor.userId)
+        .first();
+      await f.db
+        .prepare("UPDATE users SET profile=? WHERE id=?")
+        .bind(
+          JSON.stringify({ ...JSON.parse(row.profile), age }),
+          u.actor.userId,
+        )
+        .run();
+    };
+    await setAge(a, 25);
+    await setAge(b, 40);
+    await setAge(c, 30);
+    const search = { maxKm: null, at: null, minAge: 28, maxAge: 35 };
+    expect(unwrap(await matcher.match(a.actor, search))).toMatchObject({
+      queued: true,
+    });
+    expect(unwrap(await matcher.match(b.actor, search))).toMatchObject({
+      queued: true,
+    });
+    // a (25) and b (40) fall outside each other's 28–35 range, so both wait.
+    // c (30, wants 35+) skips a and pairs with b, whose range accepts 30.
+    expect(
+      unwrap(
+        await matcher.match(c.actor, { maxKm: null, at: null, minAge: 35 }),
+      ),
+    ).toMatchObject({ roomId: expect.any(String) });
+  });
+  it("rejects ranges narrow enough to reveal an exact age", () => {
+    const ok = (minAge: number | null, maxAge: number | null) =>
+      matchSchema.safeParse({ minAge, maxAge }).success;
+    expect(ok(null, null)).toBe(true);
+    expect(ok(25, 30)).toBe(true);
+    expect(ok(25, 29)).toBe(false);
+    expect(ok(30, 25)).toBe(false);
+    expect(ok(null, 22)).toBe(false);
+    expect(ok(null, 23)).toBe(true);
+    expect(ok(116, null)).toBe(false);
+    expect(ok(17, null)).toBe(false);
   });
 });
