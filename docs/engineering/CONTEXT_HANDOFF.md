@@ -10,6 +10,12 @@ Updated **2026-12-11** after consolidating onto a single Cloudflare-only `wrangl
 | Production target | `charoo-live`, `https://chat.charoo.live` (`wrangler.jsonc`, dashboard-managed custom domain) |
 | Decisions | [ADR-03](ARCHITECTURE_DECISIONS.md#adr-03-single-cloudflare-wranglerjsonc-dashboard-git-deployment-and-local-wrangler-dev) |
 
+## Reveal photo framing and stale own picture (FR-12)
+
+- **2027-01-02**, workspace `lilongwe`, branch `dJangg0/3o3z4`, base `main` (`4988b87`); uncommitted at time of writing.
+- Changed: quick-chat card photos fill a centre-cropped square like the profile picture; `GET /api/profile/picture` returns a picture-specific URL so the sidebar chip and quick-chat notice no longer keep the old photo after a replacement. New workerd end-to-end spec `tests/native/quick-chat-pictures.spec.ts` (real D1/DO/R2, two browsers, real UI upload) reproduced both bugs before the fix.
+- PASS locally: `pnpm check` (186), `pnpm format:check`, `pnpm test:native` (8 native + restart + 72 browser on workerd + 72 on Vite). Not deployed; peers still see a replacement only on the next room event.
+
 ## Quick-chat connecting state and partner presence (FR-06)
 
 - **2026-12-13**, same workspace/branch; PR #19 (traffic shaping) still open at time of writing, so these changes are uncommitted.
