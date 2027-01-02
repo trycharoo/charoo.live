@@ -6,64 +6,18 @@ import { hash } from "../celld/shared/crypto";
 import { QUICK_CHAT_SEARCH_TIMEOUT_MS } from "@charoo/contracts";
 
 describe("Durable authorities and coordination", () => {
-  it("keeps invitation navigation on email credentials and allows a valid credential to upgrade an expired guest", async () => {
+  it("no longer accepts email sign-in or link verification commands", async () => {
     const f = await fixture(),
       a = await f.guest();
-    const invitation = "a".repeat(43);
-    const email = unwrap(
-      await f.app.command(a.actor, "email", {
-        email: "invite@example.com",
-        adultConsent: true,
-        privacyConsent: true,
-        roomToken: invitation,
-      }),
-    );
-    expect(email.roomToken).toBe(invitation);
-    expect(
-      (await f.db.prepare("SELECT room_token FROM email_tokens").first())
-        .room_token,
-    ).toBe(invitation);
-    await f.db
-      .prepare("UPDATE users SET guest_expires_at=? WHERE id=?")
-      .bind(iso(Date.now() - 1), a.actor.userId)
-      .run();
-    expect(
-      await roomStub(f.env, crypto.randomUUID()).authorize(a.actor),
-    ).toMatchObject({ ok: false });
-    const verified = unwrap(
-      await f.app.command(a.actor, "verify", { token: email.token }),
-    );
-    expect(verified.user).toMatchObject({ id: a.actor.userId, verified: true });
-    expect(
-      await f.app.command(null, "verify", { token: email.token }),
-    ).toMatchObject({ ok: false });
-  });
-  it("upgrades guests through one-use email links and rotates sessions", async () => {
-    const f = await fixture(),
-      a = await f.guest();
-    const email = unwrap(
-      await f.app.command(a.actor, "email", {
-        adultConsent: true,
-        privacyConsent: true,
-        email: "a@example.com",
-      }),
-    );
-    const result = unwrap(
-      await f.app.command(a.actor, "verify", { token: email.token }),
-    );
-    expect(result.user.id).toBe(a.actor.userId);
-    expect(result.user.verified).toBe(true);
-    expect(
-      (
-        await f.db
-          .prepare("SELECT * FROM sessions WHERE token_hash=?")
-          .bind(a.actor.sessionHash)
-          .all()
-      ).results,
-    ).toHaveLength(0);
-    expect(
-      (await f.app.command(null, "verify", { token: email.token })).ok,
-    ).toBe(false);
+    for (const kind of ["email", "verify"])
+      await expect(
+        f.app.command(a.actor, kind, {
+          email: "a@example.com",
+          token: "x".repeat(43),
+          adultConsent: true,
+          privacyConsent: true,
+        }),
+      ).rejects.toThrow("Unknown application command");
   });
   it("serializes concurrent Google account linking to one identity", async () => {
     const f = await fixture(),

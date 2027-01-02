@@ -1,7 +1,8 @@
-import { Eye, ImageOff, UserPlus } from "lucide-react";
+import { Eye, ImageOff, Lock, UserPlus } from "lucide-react";
 
 export interface PictureSharing {
   eligible: boolean;
+  lighter?: boolean;
   self: { hasPicture: boolean };
   participants: { id: string; url: string }[];
 }
@@ -41,10 +42,36 @@ export function QuickChatDisclosure({
       ].filter(([, value]) => Boolean(value))
     : [];
   const peerName = other?.name || "Stranger";
-  const shared = sharing?.eligible
-    ? sharing.participants.find((person) => person.id !== userId)
-    : undefined;
-  if (!rows.length && !shared && !sharing?.eligible) return null;
+  // Delivered from 5 exchanges; shown blurred until `eligible` (15).
+  const shared = sharing?.participants.find((person) => person.id !== userId);
+  // FR-12 stage 1: nothing is delivered yet, so the blur is decorative placeholder text only.
+  if (!aslRevealed)
+    return (
+      <div
+        className="quick-chat-disclosure locked"
+        aria-label="Quick chat sharing"
+      >
+        <section className="stranger-profile-card" aria-label="Hidden profile">
+          <dl className="stranger-profile-fields" aria-hidden="true">
+            {["Name", "Age", "Sex", "Location"].map((label) => (
+              <div key={label}>
+                <dt>{label}:</dt>
+                <dd className="blurred-value">••••••</dd>
+              </div>
+            ))}
+          </dl>
+          <span
+            className="profile-picture-placeholder locked"
+            aria-hidden="true"
+          >
+            <Lock size={22} />
+          </span>
+        </section>
+        <p className="quick-chat-keep-chatting" role="status">
+          Keep on chatting to reveal profile
+        </p>
+      </div>
+    );
 
   return (
     <div className="quick-chat-disclosure" aria-label="Quick chat sharing">
@@ -76,16 +103,33 @@ export function QuickChatDisclosure({
             )}
           </div>
         )}
-        {/* FR-12: no hints before the reveal; the picture slot appears only at it. */}
-        {sharing?.eligible && (
-          <figure className="shared-profile-picture">
+        {/* FR-12 stage 2: their real photo, blurred (lighter at 10), until 15 exchanges.
+            shortcut: CSS blur only, the sharp file is in the browser from 5 exchanges
+            (accepted 2027-01-02); serve a server-made tiny preview if that must change. */}
+        {!sharing?.eligible && (
+          <figure className="shared-profile-picture locked">
             {shared ? (
-              <>
-                <img src={shared.url} alt={`${peerName}’s profile picture`} />
-                <figcaption role="status">
-                  {peerName} is showing you their profile picture.
-                </figcaption>
-              </>
+              <img
+                className={`blurred-picture${sharing?.lighter ? " lighter" : ""}`}
+                src={shared.url}
+                alt="Blurred profile picture"
+                draggable={false}
+                onContextMenu={(e) => e.preventDefault()}
+              />
+            ) : (
+              <span
+                className="profile-picture-placeholder locked"
+                aria-hidden="true"
+              >
+                <Lock size={22} />
+              </span>
+            )}
+          </figure>
+        )}
+        {sharing?.eligible && (
+          <figure className="shared-profile-picture revealed">
+            {shared ? (
+              <img src={shared.url} alt={`${peerName}’s profile picture`} />
             ) : (
               <>
                 <span
@@ -102,10 +146,15 @@ export function QuickChatDisclosure({
           </figure>
         )}
       </section>
-      {sharing?.eligible && sharing.self.hasPicture && (
+      {/* From 5 exchanges your real photo is delivered to them (blurred until 15). */}
+      {sharing?.self.hasPicture && sharing.participants.length > 0 && (
         <p className="picture-sharing-milestone" role="status">
           <Eye size={17} aria-hidden="true" />
-          <span>Your profile picture is visible to them in this chat.</span>
+          <span>
+            {sharing.eligible
+              ? "Your profile picture is visible to them in this chat."
+              : "Your profile picture is shown to them blurred in this chat."}
+          </span>
         </p>
       )}
     </div>

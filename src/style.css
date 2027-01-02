@@ -304,12 +304,22 @@ small {
   flex-shrink: 0;
   font-weight: 600;
 }
+.avatar {
+  position: relative;
+  overflow: hidden;
+}
 .avatar > img,
 .avatar > svg {
   width: 100%;
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
+}
+/* Grid rows size to the photo, so pin it to the frame instead of letting a tall one spill out. */
+.avatar > img {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 .avatar.large {
   width: 70px;
@@ -967,6 +977,8 @@ main {
 .profile-avatar-button {
   position: relative;
   padding: 0;
+  /* The camera badge sits outside the frame. */
+  overflow: visible;
 }
 .profile-status .profile-avatar-button:disabled {
   opacity: 1;
@@ -996,6 +1008,23 @@ main {
   color: var(--on-accent);
   pointer-events: none;
 }
+.profile-avatar-uploading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgb(0 0 0 / 45%);
+  color: #fff;
+}
+.profile-avatar-uploading svg {
+  animation: match-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-avatar-uploading svg {
+    animation-duration: 2.5s;
+  }
+}
 .profile-avatar-caption {
   font-size: 11px;
   color: var(--muted);
@@ -1007,6 +1036,10 @@ main {
 }
 .profile-picture-feedback .button {
   min-height: 44px;
+}
+.profile-picture-required {
+  font-weight: 700;
+  color: var(--text);
 }
 .profile-status-copy .profile-bio {
   margin-top: 12px;
@@ -6947,15 +6980,91 @@ dialog .legal-consent input {
     font-size: 13px;
   }
 }
-/* Short landscape phones: keep most of the height for the conversation. */
-@media (max-height: 500px) {
-  .quick-chat-disclosure {
-    max-height: 24dvh;
-    margin-top: 8px;
+/* The card is part of the message stream: it scrolls with the chat, never over it. */
+.messages .quick-chat-disclosure {
+  width: min(100%, 520px);
+  max-height: none;
+  overflow: clip;
+  margin: 0 auto 28px;
+  box-sizing: border-box;
+}
+.quick-chat-disclosure .stranger-profile-card > .profile-picture-placeholder {
+  order: -1;
+}
+/* Stage 1: placeholder values only (nothing real is on the page yet), blurred. */
+.quick-chat-disclosure .blurred-value {
+  filter: blur(5px);
+  opacity: 0.55;
+  user-select: none;
+}
+.quick-chat-disclosure .profile-picture-placeholder.locked {
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 50% 38%, var(--panel) 0 18%, transparent 19%),
+    radial-gradient(ellipse at 50% 100%, var(--panel) 0 42%, transparent 43%),
+    var(--pop-lilac);
+  filter: saturate(0.6);
+}
+.quick-chat-disclosure .profile-picture-placeholder.locked svg {
+  backdrop-filter: blur(6px);
+}
+.quick-chat-disclosure .quick-chat-keep-chatting {
+  margin: 0;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 2px solid var(--text);
+  background: var(--pop-mint);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+/* Stage 2: the real photo, blurred hard enough that the face is unreadable. */
+.quick-chat-disclosure .shared-profile-picture.locked {
+  overflow: hidden;
+}
+.quick-chat-disclosure .blurred-picture {
+  filter: blur(12px) saturate(1.2);
+  transform: scale(1.25);
+  user-select: none;
+  pointer-events: none;
+}
+/* 10 exchanges: about half the blur. */
+.quick-chat-disclosure .blurred-picture.lighter {
+  filter: blur(6px) saturate(1.1);
+  transform: scale(1.12);
+}
+.quick-chat-disclosure .blurred-picture {
+  transition:
+    filter 900ms var(--ease-out),
+    transform 900ms var(--ease-out);
+}
+/* Stages 2 and 3: details, then the photo, come into focus when they unlock. */
+.quick-chat-disclosure:not(.locked) .stranger-profile-fields dd {
+  animation: reveal-focus 700ms var(--ease-out);
+}
+.quick-chat-disclosure .shared-profile-picture.revealed > * {
+  animation: reveal-focus 1100ms var(--ease-out);
+}
+@keyframes reveal-focus {
+  from {
+    filter: blur(6px);
+    opacity: 0.3;
+  }
+}
+@media (max-width: 480px), (max-height: 500px) {
+  .messages .quick-chat-disclosure {
+    margin-inline: auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .quick-chat-disclosure {
+  .quick-chat-disclosure,
+  .quick-chat-disclosure dd,
+  .quick-chat-disclosure .shared-profile-picture.revealed > * {
     animation: none;
+  }
+  .quick-chat-disclosure .blurred-picture {
+    transition: none;
   }
 }

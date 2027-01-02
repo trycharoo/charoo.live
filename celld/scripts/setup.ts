@@ -9,7 +9,6 @@ const defaults = {
   NODE_ENV: "development",
   WEB_ORIGIN: "http://127.0.0.1:5173",
   MESSAGE_KEY: Buffer.from(randomBytes(32)).toString("base64"),
-  MAILPIT_URL: "http://127.0.0.1:8025",
 };
 const missing = Object.entries(defaults).filter(([name]) => !values[name]);
 if (missing.length)
@@ -23,6 +22,4 @@ if (missing.length)
       "\n",
     { mode: 0o600 },
   );
-console.log(
-  `Local configuration ready in ${filename}. Start Mailpit separately to enable email sign-in.`,
-);
+console.log(`Local configuration ready in ${filename}.`);

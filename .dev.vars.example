@@ -7,17 +7,10 @@ WEB_ORIGIN=http://127.0.0.1:5173
 # Retain this key for the lifetime of the local Wrangler D1 data.
 MESSAGE_KEY=
 
-# Local email sign-in: start Mailpit separately on port 8025.
-MAILPIT_URL=http://127.0.0.1:8025
-
 # Optional Google login: uncomment and configure both values.
 # Register ${WEB_ORIGIN}/api/auth/google/callback on the same Google OAuth client.
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
-
-# Optional Resend HTTP email: configure both when Mailpit is not configured.
-# EMAIL_FROM="Charoo <hello@localhost>"
-# RESEND_API_KEY=
 
 # Optional authenticated media scanner: configure both values to enable uploads.
 # MEDIA_SCANNER_URL=

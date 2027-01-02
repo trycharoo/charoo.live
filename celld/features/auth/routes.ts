@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { z, guestSchema, emailSchema, profileSchema } from "@charoo/contracts";
+import { z, guestSchema, profileSchema } from "@charoo/contracts";
 import { coordinator } from "../../shared/data";
 import { token, hash, base64url, bytes } from "../../shared/crypto";
 import { requireThat, unwrap, HttpError } from "../../shared/errors";
@@ -11,11 +11,9 @@ import {
   sessionCookie,
   oauthCookie,
   rate,
-  trustedOrigin,
   type HttpEnv,
 } from "../../http/context";
 import { authorizationUrl, exchange } from "./google";
-import { mail } from "../providers/email";
 
 export function authRoutes(app: Hono<HttpEnv>) {
   app.get("/api/auth/providers", (c) =>
@@ -34,50 +32,6 @@ export function authRoutes(app: Hono<HttpEnv>) {
       value.token ? 201 : 200,
     );
   });
-  app.post("/api/auth/email", body(emailSchema), async (c) => {
-    requireThat(
-      (c.env.RESEND_API_KEY && c.env.EMAIL_FROM) ||
-        (c.env.NODE_ENV !== "production" && c.env.MAILPIT_URL),
-      503,
-      "Email service is not configured",
-    );
-    await rate(
-      c,
-      "email",
-      5,
-      900,
-      "Please wait before requesting another link",
-    );
-    const value = unwrap(
-      await coordinator(c.env).command(c.get("actor"), "email", c.get("input")),
-    );
-    const fragment = new URLSearchParams({ verify: value.token });
-    if (value.roomToken) fragment.set("room", value.roomToken);
-    const origin = c.req.header("Origin");
-    const returnOrigin = trustedOrigin(c.env, origin, c.req.url)
-      ? origin!
-      : c.env.WEB_ORIGIN;
-    await mail(c.env, value.email, `${returnOrigin}/#${fragment}`);
-    return c.json({
-      message: "Check your email for a sign-in link. It expires in 15 minutes.",
-    });
-  });
-  app.post(
-    "/api/auth/verify",
-    body(z.object({ token: z.string().min(30).max(100) })),
-    async (c) => {
-      await rate(c, "verify", 20, 600, "Verification limit reached");
-      const value = unwrap(
-        await coordinator(c.env).command(
-          c.get("actor"),
-          "verify",
-          c.get("input"),
-        ),
-      );
-      sessionCookie(c, value.token);
-      return c.json({ user: value.user, csrf: value.csrf });
-    },
-  );
   app.post("/api/auth/logout", async (c) => {
     unwrap(await coordinator(c.env).command(actor(c), "logout", {}));
     sessionCookie(c, "", 0);

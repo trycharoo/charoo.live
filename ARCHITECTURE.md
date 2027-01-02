@@ -32,7 +32,7 @@ Permissions reject expired sessions, guests, rooms and calls before cleanup runs
 
 ## Identity and privacy
 
-D1 batches replace PostgreSQL transaction callbacks; coordinator serialization replaces advisory locks. Google/email linking share the same authority. OAuth state is one-use, browser/session bound and ten minutes long, with PKCE and nonce validation. Email links last fifteen minutes, and sessions rotate on successful sign-in. External Google mailbox ownership requires an email verification step. Invitations return through the auth flow's saved fragment fields.
+D1 batches replace PostgreSQL transaction callbacks; coordinator serialization replaces advisory locks. Google linking uses the same authority. OAuth state is one-use, browser/session bound and ten minutes long, with PKCE and nonce validation, and sessions rotate on successful sign-in. Email sign-in links were removed (ADR-07): a Google account whose address is not Gmail or Google Workspace can sign in only into an account already verified with that address, so it cannot claim someone else's account. Invitations return through the auth flow's saved fragment fields.
 
 Web Crypto retains AES-256-GCM and the original `iv.tag.body` encoding with room ID authenticated data, plus the original normalized HMAC fingerprints. Messages are never stored as plaintext. Qualifying-message counters require distinct content and balanced participation before revealing ASL; profile visibility is still enforced after that threshold. Quick chat uses fixed milestones of five qualifying messages each for ASL and ten each for optional picture sharing, without a room-age wait. AppCoordinator owns private account pictures in D1/R2; authenticated profile uploads validate file format/size and commit the exact current upload attempt without an external scanner. Room owns independent consent tied to a specific picture. Authenticated image reads enforce current room and owner access; replacement never inherits approval. See [ADR-01](./docs/engineering/ARCHITECTURE_DECISIONS.md#adr-01-private-account-pictures-with-room-scoped-disclosure-consent) for storage, migration and recovery details. Staff evidence access is role-checked and audited. Operator D1 access is the only role-grant mechanism.
 
@@ -510,10 +510,9 @@ WEB_ORIGIN
 MESSAGE_KEY
 GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET
-RESEND_API_KEY
 ```
 
-The application uses D1 and Durable Object SQLite instead of PostgreSQL, Durable Objects and Queues instead of Redis, the `MEDIA` R2 binding instead of application S3 credentials, and Resend HTTP instead of SMTP. Legacy settings such as `DATABASE_URL`, `REDIS_URL`, `S3_*`, `SMTP_URL`, `PORT` and `TRUST_PROXY_CIDRS` are outside the Worker allowlist. Current provider groups and the migration mapping are documented in [README.md](./README.md#application-environment).
+The application uses D1 and Durable Object SQLite instead of PostgreSQL, Durable Objects and Queues instead of Redis, the `MEDIA` R2 binding instead of application S3 credentials; email sign-in (formerly Resend HTTP instead of SMTP) was removed in ADR-07. Legacy settings such as `DATABASE_URL`, `REDIS_URL`, `S3_*`, `SMTP_URL`, `PORT` and `TRUST_PROXY_CIDRS` are outside the Worker allowlist. Current provider groups and the migration mapping are documented in [README.md](./README.md#application-environment).
 
 Build, CI, and local tooling variables (such as `CONDUCTOR_PORT`, `VITE_PORT`, `WORKER_PORT`, or Cloudflare API tokens) stay out of Worker bindings.
 

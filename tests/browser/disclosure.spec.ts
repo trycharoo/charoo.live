@@ -81,7 +81,18 @@ test("a count-free keep-chatting banner shows until the reveal, then ASL appears
   await expect(page.getByText("Another hello for you")).toBeVisible();
   await expect(hint).toBeVisible();
   await expect(page.getByRole("progressbar")).toHaveCount(0);
-  await expect(page.locator(".quick-chat-disclosure")).toHaveCount(0);
+  // The blurred placeholder card sits in the stream; no real profile yet.
+  await expect(
+    page.getByLabel("Hidden profile", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Their profile", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.locator(".messages .quick-chat-disclosure")).toHaveCount(1);
+  // Opened before the reveal: the card sits above the history, not after a message.
+  await expect(
+    page.locator(".messages .message + .quick-chat-disclosure"),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Show my profile picture" }),
   ).toHaveCount(0);
@@ -96,16 +107,21 @@ test("a count-free keep-chatting banner shows until the reveal, then ASL appears
     .fill("A new hello for you");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(hint).toHaveCount(0);
+  // A reveal seen live moves the card to just after the latest message.
+  await expect(
+    page.locator(
+      ".messages .message:has-text('Count me in!') + .quick-chat-disclosure",
+    ),
+  ).toHaveCount(1);
   const sharing = page.getByLabel("Quick chat sharing", { exact: true });
   const card = sharing.getByLabel("Their profile", { exact: true });
   await expect(card).toContainText(/Name:\s*Alex Rivera/);
   await expect(card).toContainText(/Age:\s*31/);
   await expect(card).toContainText(/Sex:\s*Woman/);
   await expect(card).toContainText(/Location:\s*Manila/);
-  // Before the picture reveal there is no picture slot and no hint.
-  await expect(card).not.toContainText("Keep chatting");
-  await expect(card.locator("figure")).toHaveCount(0);
-  await expect(card.getByRole("img")).toHaveCount(0);
+  // Before the picture reveal the slot is a blurred lock, never an image.
+  await expect(card.locator("figure.locked")).toHaveCount(1);
+  await expect(card.locator("img")).toHaveCount(0);
   // Your own ASL is never echoed back to you, in the card or the member list.
   await expect(page.getByText("Age 27")).toHaveCount(0);
   await expect(sharing).not.toContainText("Cebu");
@@ -194,7 +210,7 @@ test("the profile card Add is disabled with a hint when the peer is unverified",
     card.getByRole("button", { name: "Add Stranger as contact" }),
   ).toBeDisabled();
   await expect(card).toContainText(
-    "They haven't verified their email yet, so they can't be added.",
+    "They haven't signed in with Google yet, so they can't be added.",
   );
 });
 
@@ -275,7 +291,7 @@ test("a sent message is reconciled in its room after navigating away", async ({
   ).toHaveCount(1);
 });
 
-test("the picture slot stays hidden until the reveal, then shows the stranger's picture automatically with no consent controls", async ({
+test("the picture slot stays blurred until the reveal, then shows the stranger's picture automatically with no consent controls", async ({
   page,
   context,
 }) => {
@@ -289,7 +305,8 @@ test("the picture slot stays hidden until the reveal, then shows the stranger's 
   await openQuickChat(page);
   const card = page.getByLabel("Their profile", { exact: true });
   await expect(card).toBeVisible();
-  await expect(card.locator("figure")).toHaveCount(0);
+  await expect(card.locator("figure.locked")).toHaveCount(1);
+  await expect(card.locator("img")).toHaveCount(0);
   // Reveal reached, but the stranger has no picture.
   room.pictureSharing.eligible = true;
   await page
@@ -306,11 +323,10 @@ test("the picture slot stays hidden until the reveal, then shows the stranger's 
     .getByRole("textbox", { name: "Message", exact: true })
     .fill("Yet another message");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
+  // No helper captions under the picture.
   await expect(
-    page.getByText("Alex Rivera is showing you their profile picture.", {
-      exact: true,
-    }),
-  ).toBeVisible();
+    page.getByText(/is showing you their profile picture/),
+  ).toHaveCount(0);
   await expect(
     page.getByAltText("Alex Rivera’s profile picture"),
   ).toHaveAttribute("src", `${roomUrl}/pictures/${visualIds.peer}`);
@@ -572,4 +588,47 @@ test("a new message while scrolled up shows a floating pill that jumps down", as
   await pill.click();
   await expect.poll(distanceFromBottom).toBeLessThan(2);
   await expect(pill).toHaveCount(0);
+});
+
+test("at the profile reveal their picture shows blurred, lighter at 10, then sharp at 15 exchanges", async ({
+  page,
+  context,
+}) => {
+  await visualFixture(context);
+  const room = snapshot({ count: 5 });
+  room.pictureSharing.participants.push({
+    id: visualIds.peer,
+    url: `${roomUrl}/pictures/${visualIds.peer}`,
+  });
+  await page.route("**/api/match", (route) =>
+    route.fulfill({ json: { roomId: room.id } }),
+  );
+  await page.route(`**${roomUrl}`, (route) => route.fulfill({ json: room }));
+  await openQuickChat(page);
+  const card = page.getByLabel("Their profile", { exact: true });
+  await expect(card.locator("img.blurred-picture")).toBeVisible();
+  await expect(card.locator("img.blurred-picture.lighter")).toHaveCount(0);
+  await expect(card.locator("figcaption")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Your profile picture is shown to them blurred in this chat.",
+    ),
+  ).toBeVisible();
+  // Ten exchanges: the same photo with a lighter blur.
+  Object.assign(room.pictureSharing, { lighter: true });
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Halfway there");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(card.locator("img.blurred-picture.lighter")).toBeVisible();
+  room.pictureSharing.eligible = true;
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Reveal time");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(card.getByAltText("Stranger’s profile picture")).toBeVisible();
+  await expect(card.locator("img.blurred-picture")).toHaveCount(0);
+  await expect(
+    page.getByText("Your profile picture is visible to them in this chat."),
+  ).toBeVisible();
 });

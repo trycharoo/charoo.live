@@ -197,7 +197,7 @@ describe("FR-12 quick-chat disclosure", () => {
         chat.a.actor.userId,
       )
       .run();
-    await talk(chat, 15);
+    await talk(chat, 5);
     expect((await snapshot(chat, chat.b)).pictureSharing.participants).toEqual(
       [],
     );
@@ -404,11 +404,11 @@ describe("FR-12 quick-chat disclosure", () => {
     expect((await snapshot(chat)).asl_revealed).toBe(false);
   });
 
-  it("shows both pictures automatically at 15 exchanges, with no consent step and not before", async () => {
+  it("delivers both pictures at 5 exchanges (blurred client-side), lightens at 10, marks them eligible at 15, and never before 5", async () => {
     const chat = await quickChat();
     const aPicture = await addPicture(chat.f, chat.a);
     const bPicture = await addPicture(chat.f, chat.b, 9);
-    await talk(chat, 15);
+    await talk(chat, 5);
     for (const viewer of [chat.a, chat.b]) {
       const early = await snapshot(chat, viewer);
       expect(early.pictureSharing.eligible).toBe(false);
@@ -425,6 +425,21 @@ describe("FR-12 quick-chat disclosure", () => {
       ).toBe(404);
     }
     await send(chat, chat.b, 1);
+    // Five exchanges: the URL is delivered, but the sharp reveal is not yet eligible.
+    const blurred = await snapshot(chat, chat.a);
+    expect(blurred.pictureSharing.eligible).toBe(false);
+    expect(blurred.pictureSharing.lighter).toBe(false);
+    expect(blurred.pictureSharing.participants.map((p: any) => p.id)).toContain(
+      chat.b.actor.userId,
+    );
+    // Ten exchanges: lighter blur, still not the sharp reveal.
+    await talk(chat, 5);
+    const halfway = await snapshot(chat, chat.a);
+    expect(halfway.pictureSharing).toMatchObject({
+      eligible: false,
+      lighter: true,
+    });
+    await talk(chat, 5, chat.b);
     for (const [viewer, owner, picture] of [
       [chat.b, chat.a, aPicture],
       [chat.a, chat.b, bPicture],

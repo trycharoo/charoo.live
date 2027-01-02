@@ -421,7 +421,7 @@ export function RoomSidebar({
                                   ? "Contact request already sent"
                                   : user?.verified && member.verified
                                     ? "Send a contact request"
-                                    : "Both of you need a verified email to add contacts"
+                                    : "Both of you need to sign in with Google to add contacts"
                             }
                             aria-label={`Add ${member.name} as contact`}
                             onClick={() => onRequest(member.id, "CONTACT")}
@@ -454,8 +454,8 @@ export function RoomSidebar({
                         (!user?.verified || !member.verified) && (
                           <p className="member-help">
                             {user?.verified
-                              ? "They haven't verified their email yet, so they can't be added."
-                              : "Verify your email to add contacts."}
+                              ? "They haven't signed in with Google yet, so they can't be added."
+                              : "Sign in with Google to add contacts."}
                           </p>
                         )}
                       {muted && isOwner && (

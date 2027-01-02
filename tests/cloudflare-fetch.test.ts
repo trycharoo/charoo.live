@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exchange } from "../celld/features/auth/google";
-import { mail } from "../celld/features/providers/email";
 import { endCall } from "../celld/features/providers/livekit";
 import { suggestion } from "../celld/features/providers/assistant";
 import { app } from "../celld/http/app";
@@ -21,12 +20,11 @@ function workerFetch(response: () => Response) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Cloudflare-compatible provider dispatch", () => {
-  it.each(["Mailpit", "Resend", "Google", "LiveKit", "assistant", "scanner"])(
+  it.each(["Google", "LiveKit", "assistant", "scanner"])(
     "%s refuses redirects without following credential-bearing requests",
     async (provider) => {
       const f = await fixture();
       Object.assign(f.env, {
-        EMAIL_FROM: "Charoo <hello@fixture.example>",
         GOOGLE_CLIENT_ID: "fixture-client",
         GOOGLE_CLIENT_SECRET: "fixture-secret",
         LIVEKIT_URL: "https://livekit.fixture.example",
@@ -34,21 +32,7 @@ describe("Cloudflare-compatible provider dispatch", () => {
         LIVEKIT_API_SECRET: "fixture-secret",
       });
       let invoke: () => Promise<unknown>;
-      if (provider === "Mailpit" || provider === "Resend") {
-        if (provider === "Mailpit")
-          f.env.MAILPIT_URL = "http://mailpit.fixture.example";
-        else
-          Object.assign(f.env, {
-            NODE_ENV: "production",
-            RESEND_API_KEY: "fixture-key",
-          });
-        invoke = () =>
-          mail(
-            f.env,
-            "friend@fixture.example",
-            "https://charoo.example/#verify=fixture",
-          );
-      } else if (provider === "Google")
+      if (provider === "Google")
         invoke = () =>
           exchange(f.env, "fixture-code", "fixture-verifier", "fixture-nonce");
       else if (provider === "LiveKit")
@@ -146,33 +130,4 @@ describe("Cloudflare-compatible provider dispatch", () => {
       expect(request.mock.calls[0][1]?.redirect).toBe("manual");
     },
   );
-
-  it("sends local and production email successfully with Workers-compatible fetch", async () => {
-    const f = await fixture();
-    f.env.EMAIL_FROM = "Charoo <hello@fixture.example>";
-    f.env.MAILPIT_URL = "http://mailpit.fixture.example";
-    const request = workerFetch(() => new Response("{}"));
-    await expect(
-      mail(
-        f.env,
-        "friend@fixture.example",
-        "https://charoo.example/#verify=fixture",
-      ),
-    ).resolves.toBeUndefined();
-    Object.assign(f.env, {
-      NODE_ENV: "production",
-      RESEND_API_KEY: "fixture-key",
-    });
-    await expect(
-      mail(
-        f.env,
-        "friend@fixture.example",
-        "https://charoo.example/#verify=fixture",
-      ),
-    ).resolves.toBeUndefined();
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(
-      request.mock.calls.every(([, input]) => input?.redirect === "manual"),
-    ).toBe(true);
-  });
 });

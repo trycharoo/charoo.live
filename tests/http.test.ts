@@ -507,7 +507,7 @@ describe("HTTP API", () => {
           u,
         )
       ).status,
-    ).toBe(503);
+    ).toBe(404); // Email sign-in was removed (2027-01-02); Google is the only sign-in.
     const room: any = await (
       await request(
         f,
@@ -587,16 +587,9 @@ describe("HTTP API", () => {
       ).results,
     ).toHaveLength(1);
   });
-  it("records email and Google consent and hides it from the staff audit view", async () => {
+  it("records guest and Google consent and hides it from the staff audit view", async () => {
     const f = await fixture(),
       staff = await f.guest(true, "ADMIN");
-    unwrap(
-      await f.app.command(null, "email", {
-        email: "consent@example.com",
-        adultConsent: true,
-        privacyConsent: true,
-      }),
-    );
     unwrap(
       await f.app.command(null, "oauth.finish", {
         identity: {
@@ -613,8 +606,8 @@ describe("HTTP API", () => {
         .prepare("SELECT * FROM audit_logs WHERE action='user.consent'")
         .all()
     ).results;
-    // Fixture guest + email request + Google sign-in.
-    expect(rows).toHaveLength(3);
+    // Fixture guest + Google sign-in.
+    expect(rows).toHaveLength(2);
     const res = await request(f, "/admin/audit", "GET", undefined, staff);
     expect(res.status).toBe(200);
     expect(
@@ -738,35 +731,6 @@ describe("HTTP API", () => {
       host = await f.guest();
     const previewOrigin = "https://pr-42-charoo-live.shy-star-eff8.workers.dev";
     f.env.WEB_ORIGIN = "https://chat.charoo.live";
-    f.env.MAILPIT_URL = "http://mailpit.test";
-    const send = vi.fn(async () => new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", send);
-
-    const emailResponse = await app.request(
-      `${previewOrigin}/api/auth/email`,
-      {
-        method: "POST",
-        headers: {
-          Origin: previewOrigin,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email: "preview@example.com",
-          adultConsent: true,
-          privacyConsent: true,
-        }),
-      },
-      f.env,
-    );
-    expect(emailResponse.status).toBe(200);
-    const [, mailInit] = send.mock.calls.at(-1)! as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(JSON.parse(String(mailInit.body)).Text).toContain(
-      `${previewOrigin}/#verify=`,
-    );
-
     f.env.NODE_ENV = "production";
     const created = await app.request(
       `${previewOrigin}/api/rooms`,

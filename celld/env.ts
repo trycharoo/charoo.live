@@ -53,9 +53,6 @@ export interface Env {
   CORS_ORIGIN?: string;
   MESSAGE_KEY: string;
   NODE_ENV?: string;
-  EMAIL_FROM?: string;
-  RESEND_API_KEY?: string;
-  MAILPIT_URL?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   MEDIA_SCANNER_URL?: string;

@@ -36,8 +36,6 @@ config.vars = {
   NODE_ENV: "development",
   WEB_ORIGIN: runtimeOrigin,
   MESSAGE_KEY: Buffer.from("x".repeat(32)).toString("base64"),
-  EMAIL_FROM: "Charoo <hello@fixture.example>",
-  MAILPIT_URL: providerOrigin,
   GOOGLE_CLIENT_ID: "fixture-google-client",
   GOOGLE_CLIENT_SECRET: "fixture-google-secret",
   MEDIA_SCANNER_URL: `${providerOrigin}/scan`,

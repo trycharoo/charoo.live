@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Camera } from "lucide-react";
+import { Camera, LoaderCircle } from "lucide-react";
 import { api, getCsrf } from "./api";
 
 type PictureStatus = {
@@ -7,14 +7,49 @@ type PictureStatus = {
   uploadAvailable: boolean;
 };
 
+// Center-crops to a square JPEG so the picture fits every round/square avatar frame.
+async function cropSquare(file: File) {
+  // Undecodable files go up unchanged so the server's validation names the problem.
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) return file;
+  const side = Math.min(bitmap.width, bitmap.height),
+    size = Math.min(side, 1024),
+    canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  // JPEG has no alpha; paint white so transparent areas don't turn black.
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(
+    bitmap,
+    (bitmap.width - side) / 2,
+    (bitmap.height - side) / 2,
+    side,
+    side,
+    0,
+    0,
+    size,
+    size,
+  );
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((done) =>
+    canvas.toBlob(done, "image/jpeg", 0.9),
+  );
+  if (!blob) throw new Error("Could not prepare this picture.");
+  return new File([blob], "profile.jpg", { type: "image/jpeg" });
+}
+
 export function ProfilePicture({
   displayName,
   children,
   onUploaded,
+  prompt = false,
 }: {
   displayName: string;
   children: ReactNode;
-  onUploaded?: () => void;
+  onUploaded?: (url: string) => void;
+  // Quick chat sent them here: a picture is required before it can start.
+  prompt?: boolean;
 }) {
   const [status, setStatus] = useState<PictureStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,10 +58,12 @@ export function ProfilePicture({
   const [notice, setNotice] = useState("");
   const mounted = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const helpId = useId();
   async function load() {
     const next = await api<PictureStatus>("/profile/picture");
     if (mounted.current) setStatus(next);
+    return next;
   }
   useEffect(() => {
     mounted.current = true;
@@ -42,13 +79,21 @@ export function ProfilePicture({
     };
   }, []);
 
-  async function upload(file: File) {
+  // Bring the upload button into view once it can be used.
+  useEffect(() => {
+    if (!prompt || loading) return;
+    button.current?.scrollIntoView({ block: "center" });
+    button.current?.focus();
+  }, [prompt, loading]);
+
+  async function upload(original: File) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+      if (!["image/jpeg", "image/png", "image/webp"].includes(original.type))
         throw new Error("Choose a JPEG, PNG or WebP picture.");
+      const file = await cropSquare(original);
       if (!file.size || file.size > 5 * 1048576)
         throw new Error("Choose a picture up to 5 MB.");
       const initial = await api<{ id: string; url: string }>(
@@ -78,12 +123,9 @@ export function ProfilePicture({
       );
       if (completed.id !== initial.id || completed.state !== "APPROVED")
         throw new Error("Your picture could not be saved. Please try again.");
-      await load();
-      onUploaded?.();
-      if (mounted.current)
-        setNotice(
-          "Profile picture saved.",
-        );
+      const next = await load();
+      if (mounted.current) setNotice("Profile picture saved.");
+      if (next.picture) onUploaded?.(next.picture.url);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -99,6 +141,7 @@ export function ProfilePicture({
         aria-label="Your profile picture"
       >
         <button
+          ref={button}
           type="button"
           className="avatar large profile-avatar-button"
           aria-label={
@@ -122,12 +165,17 @@ export function ProfilePicture({
               {displayName[0]?.toUpperCase() || "?"}
             </span>
           )}
+          {busy && (
+            <span className="profile-avatar-uploading" aria-hidden="true">
+              <LoaderCircle size={26} />
+            </span>
+          )}
           <span className="profile-avatar-camera" aria-hidden="true">
             <Camera size={14} />
           </span>
         </button>
         <span className="profile-avatar-caption" aria-hidden="true">
-          {status?.picture ? "Change photo" : "Add photo"}
+          {busy ? "Uploading…" : status?.picture ? "Change photo" : "Add photo"}
         </span>
         {status?.uploadAvailable && (
           <input
@@ -154,6 +202,12 @@ export function ProfilePicture({
           Click your photo to upload or replace it. JPEG, PNG or WebP, up to 5
           MB. Your photo stays private until you choose to share it.
         </p>
+        {prompt && !status?.picture && (
+          <p className="profile-picture-required" role="alert">
+            Add a profile picture to start a quick chat. Click your photo to
+            upload one.
+          </p>
+        )}
         {loading && <p role="status">Loading your picture…</p>}
         {status && !status.uploadAvailable && (
           <p className="muted">Picture uploads are currently unavailable.</p>
