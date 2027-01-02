@@ -53,9 +53,17 @@ export const roomPersonaSchema = z.object({
 });
 export type RoomPersona = z.infer<typeof roomPersonaSchema>;
 // Quick-chat distance limit in km; null means anywhere.
-export const matchSchema = z.object({
-  maxKm: z.number().int().min(5).max(20000).nullable().default(null),
-});
+// Optional age range: null bound means open-ended.
+const matchAge = z.number().int().min(18).max(120).nullable().default(null);
+export const matchSchema = z
+  .object({
+    maxKm: z.number().int().min(5).max(20000).nullable().default(null),
+    minAge: matchAge,
+    maxAge: matchAge,
+  })
+  .refine((m) => m.minAge == null || m.maxAge == null || m.minAge <= m.maxAge, {
+    message: "minAge must not exceed maxAge",
+  });
 // Bump when /terms.html or /privacy.html change materially; recorded with each consent.
 export const LEGAL_VERSION = "2026-12-16";
 // Sign-up must confirm 18+ and accept the Terms and Privacy Notice (Data Privacy Act of 2012).

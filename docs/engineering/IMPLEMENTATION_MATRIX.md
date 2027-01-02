@@ -79,6 +79,10 @@ The ASL visibility select is removed; `aslVisibility` stays an optional legacy f
 
 [Matcher](../../celld/durable-objects/matcher.ts) stores approximate lat/lon/max_km (added columns) and filters with `withinReach`; both people's limits must allow the pair, and unknown locations ignore limits. The quick-chat prompt has a distance slider, a **No limit** toggle and **Show on map** ([DistanceMap](../../src/DistanceMap.tsx): OSM tiles with `referrerPolicy="strict-origin-when-cross-origin"` because the site sends `Referrer-Policy: same-origin`, radius circle at the tile zoom's scale; `GET /api/match/location`); the CSP allows images from `tile.openstreetmap.org`. Coverage: [match-distance.test.ts](../../tests/match-distance.test.ts) and [distance-map.spec.ts](../../tests/browser/distance-map.spec.ts). Not verified: real Cloudflare `request.cf` geo (needs a deployed preview). Not deployed.
 
+### Quick-chat age range (FR-06; 2027-01-02)
+
+[Matcher](../../celld/durable-objects/matcher.ts) stores each searcher's server-side profile age and optional `min_age`/`max_age` (added columns) and filters with `agesFit`: both ranges must accept the other person's age, and a person with no profile age never passes an active range. `POST /api/match` accepts optional `minAge`/`maxAge` (18–120, min ≤ max; [matchSchema](../../packages/contracts/src/index.ts)). The quick-chat prompt shows **Match age** From/To inputs under the distance slider, kept on the device. Coverage: unit and Matcher cases in [match-distance.test.ts](../../tests/match-distance.test.ts); `pnpm typecheck` and `pnpm test` (188) pass locally. Not verified: browser/Playwright, workerd, deployment.
+
 ### Sidebar account chip and notifications button (2026-12-13)
 
 The sidebar account chip shows the person's own profile photo and signs out through an icon button; the profile page's notifications control is a secondary button. No backend change. Coverage: [sign-out.spec.ts](../../tests/browser/sign-out.spec.ts). PASS (whole PR): `pnpm typecheck`, `pnpm test`, and the Playwright suite against local `wrangler dev`. Not deployed.

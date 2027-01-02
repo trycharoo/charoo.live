@@ -6280,6 +6280,22 @@ canvas {
   accent-color: var(--accent);
   cursor: grab;
 }
+.age-range {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.age-range-inputs {
+  display: flex;
+  gap: 12px;
+}
+.age-range-inputs label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
 .contact-profile {
   display: block;
   font-size: 12px;

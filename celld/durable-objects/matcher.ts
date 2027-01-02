@@ -18,7 +18,35 @@ import { QUICK_CHAT_SEARCH_TIMEOUT_MS } from "@charoo/contracts";
 export type MatchSearch = {
   maxKm: number | null;
   at: { lat: number; lon: number } | null;
+  minAge?: number | null;
+  maxAge?: number | null;
 };
+type Waiting = {
+  lat: number | null;
+  lon: number | null;
+  max_km: number | null;
+  age: number | null;
+  min_age: number | null;
+  max_age: number | null;
+};
+// Each person's age range must accept the other's profile age. Age is
+// optional, so a person without one never passes an active range.
+export function agesFit(
+  me: { age: number | null; minAge?: number | null; maxAge?: number | null },
+  other: Pick<Waiting, "age" | "min_age" | "max_age">,
+) {
+  const accepts = (
+    age: number | null,
+    min: number | null | undefined,
+    max: number | null | undefined,
+  ) =>
+    (min == null && max == null) ||
+    (age != null && age >= (min ?? 0) && age <= (max ?? Infinity));
+  return (
+    accepts(other.age, me.minAge, me.maxAge) &&
+    accepts(me.age, other.min_age, other.max_age)
+  );
+}
 // Great-circle distance in km.
 export function distanceKm(
   a: { lat: number; lon: number },
@@ -58,6 +86,11 @@ export class Matcher extends DurableObject<Env> {
     if (!cols.includes("lat"))
       ctx.storage.sql.exec(
         "ALTER TABLE charoo_waiting ADD COLUMN lat REAL; ALTER TABLE charoo_waiting ADD COLUMN lon REAL; ALTER TABLE charoo_waiting ADD COLUMN max_km REAL",
+      );
+    // Added later: profile age and age range per search.
+    if (!cols.includes("age"))
+      ctx.storage.sql.exec(
+        "ALTER TABLE charoo_waiting ADD COLUMN age INTEGER; ALTER TABLE charoo_waiting ADD COLUMN min_age INTEGER; ALTER TABLE charoo_waiting ADD COLUMN max_age INTEGER",
       );
   }
   async status() {
@@ -143,22 +176,27 @@ export class Matcher extends DurableObject<Env> {
           return { timedOut: true };
         }
         const queuedAt = existingQueue ? Number(existingQueue.queued_at) : now;
+        // The server's copy of the profile age, never a client claim.
+        const myAge = u.profile?.age ?? null;
         const leaseUntil = Math.min(
           now + 90000,
           queuedAt + QUICK_CHAT_SEARCH_TIMEOUT_MS,
         );
         this.ctx.storage.sql.exec(
-          "INSERT INTO charoo_waiting(user_id,queued_at,until,lat,lon,max_km) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET until=excluded.until,lat=excluded.lat,lon=excluded.lon,max_km=excluded.max_km",
+          "INSERT INTO charoo_waiting(user_id,queued_at,until,lat,lon,max_km,age,min_age,max_age) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET until=excluded.until,lat=excluded.lat,lon=excluded.lon,max_km=excluded.max_km,age=excluded.age,min_age=excluded.min_age,max_age=excluded.max_age",
           u.id,
           queuedAt,
           leaseUntil,
           search.at?.lat ?? null,
           search.at?.lon ?? null,
           search.maxKm,
+          myAge,
+          search.minAge ?? null,
+          search.maxAge ?? null,
         );
         for (const row of this.ctx.storage.sql
           .exec(
-            "SELECT user_id,queued_at,lat,lon,max_km FROM charoo_waiting WHERE until>? AND queued_at>? ORDER BY queued_at,user_id LIMIT 200",
+            "SELECT user_id,queued_at,lat,lon,max_km,age,min_age,max_age FROM charoo_waiting WHERE until>? AND queued_at>? ORDER BY queued_at,user_id LIMIT 200",
             now,
             now - QUICK_CHAT_SEARCH_TIMEOUT_MS,
           )
@@ -166,6 +204,7 @@ export class Matcher extends DurableObject<Env> {
           const id = row.user_id as string;
           if (id === u.id) continue;
           if (!withinReach(search, row as any)) continue;
+          if (!agesFit({ ...search, age: myAge }, row as any)) continue;
           if (
             Date.now() - Number(row.queued_at) >=
             QUICK_CHAT_SEARCH_TIMEOUT_MS
