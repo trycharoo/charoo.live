@@ -116,7 +116,10 @@ export async function pictureCommand(
   if (kind === "picture.current") {
     const p = await currentPicture(env, actor.userId);
     return {
-      picture: p ? { id: p.id, url: "/api/profile/picture/content" } : null,
+      // The URL names the picture, so a replacement is a new URL the browser must load.
+      picture: p
+        ? { id: p.id, url: `/api/profile/picture/content?pictureId=${p.id}` }
+        : null,
       uploadAvailable: true,
     };
   }

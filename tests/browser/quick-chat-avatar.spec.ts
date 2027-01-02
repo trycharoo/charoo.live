@@ -105,7 +105,9 @@ test("quick chat without a profile picture lets them upload it in the quick chat
   await page.route("**/api/profile/picture", (route) =>
     route.fulfill({
       json: {
-        picture: saved ? { id, url: "/api/profile/picture/content" } : null,
+        picture: saved
+          ? { id, url: `/api/profile/picture/content?pictureId=${id}` }
+          : null,
         uploadAvailable: true,
       },
     }),

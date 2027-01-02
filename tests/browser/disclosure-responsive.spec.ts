@@ -143,7 +143,10 @@ for (const viewport of sizes) {
     await page.route("**/api/profile/picture", (route) =>
       route.fulfill({
         json: {
-          picture: { id: pictureId, url: "/api/profile/picture/content" },
+          picture: {
+            id: pictureId,
+            url: `/api/profile/picture/content?pictureId=${pictureId}`,
+          },
           uploadAvailable: true,
         },
       }),
