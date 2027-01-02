@@ -6,7 +6,6 @@ import { roomStub, iso } from "../celld/shared/data";
 import { bytes } from "../celld/shared/crypto";
 import { verifyGoogle, authorizationUrl } from "../celld/features/auth/google";
 import { callToken } from "../celld/features/providers/livekit";
-import { mail } from "../celld/features/providers/email";
 import { suggestion } from "../celld/features/providers/assistant";
 import { app } from "../celld/http/app";
 
@@ -15,19 +14,12 @@ describe("Worker provider adapters", () => {
   it("maps network failures and invalid assistant output to unavailable-provider errors", async () => {
     const f = await fixture(),
       a = await f.guest();
-    f.env.MAILPIT_URL = "http://mailpit";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
         throw new Error("sensitive upstream details");
       }),
     );
-    await expect(
-      mail(f.env, "friend@example.com", "https://charoo.example/#verify=token"),
-    ).rejects.toMatchObject({
-      status: 503,
-      message: "Email temporarily unavailable",
-    });
     const room = unwrap(
       await f.app.command(a.actor, "room.create", {
         type: "SHARED_GROUP",
@@ -92,35 +84,6 @@ describe("Worker provider adapters", () => {
     );
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.searchParams.get("nonce")).toBe("nonce");
-  });
-  it("uses Mailpit HTTP locally and Resend HTTP with idempotency in production", async () => {
-    const f = await fixture(),
-      requests: any[] = [];
-    f.env.MAILPIT_URL = "http://mailpit";
-    f.env.EMAIL_FROM = "Charoo <hello@example.com>";
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, options) => {
-        requests.push({ url, ...options });
-        return new Response("{}");
-      }),
-    );
-    await mail(
-      f.env,
-      "friend@example.com",
-      "https://charoo.example/#verify=secret",
-    );
-    expect(requests[0].url).toBe("http://mailpit/api/v1/send");
-    expect(JSON.parse(requests[0].body).To[0].Email).toBe("friend@example.com");
-    f.env.NODE_ENV = "production";
-    f.env.RESEND_API_KEY = "fixture-key";
-    await mail(
-      f.env,
-      "friend@example.com",
-      "https://charoo.example/#verify=secret",
-    );
-    expect(requests[1].url).toBe("https://api.resend.com/emails");
-    expect(requests[1].headers["Idempotency-Key"]).toMatch(/^[a-f0-9]{64}$/);
   });
   it("keeps private conversation history out of AI requests", async () => {
     const f = await fixture(),

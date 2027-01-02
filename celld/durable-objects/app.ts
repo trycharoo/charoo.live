@@ -7,7 +7,6 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import {
   guestSchema,
-  emailSchema,
   profileSchema,
   roomSchema,
   requestSchema,
@@ -68,8 +67,7 @@ export class AppCoordinator extends DurableObject<Env> {
     return this.ctx.blockConcurrencyWhile(() =>
       result(async () => {
         const env = this.env;
-        const u =
-          actor && kind !== "verify" ? await authenticate(env, actor) : null;
+        const u = actor ? await authenticate(env, actor) : null;
         if (kind.startsWith("picture.")) {
           requireThat(u && actor, 401, "Sign in to continue");
           try {
@@ -111,106 +109,6 @@ export class AppCoordinator extends DurableObject<Env> {
             );
             await this.consent(id);
             return this.issue(id);
-          }
-          case "email": {
-            const b = emailSchema.parse(input);
-            const id = u?.id || crypto.randomUUID();
-            if (!u)
-              await run(
-                env,
-                "INSERT INTO users(id,display_name,profile,created_at,guest_expires_at) VALUES(?,?,?,?,?)",
-                [
-                  id,
-                  "New friend",
-                  JSON.stringify(emptyProfile("New friend")),
-                  iso(),
-                  iso(Date.now() + 604800000),
-                ],
-              );
-            const t = token();
-            await run(
-              env,
-              "INSERT INTO email_tokens(token_hash,email,user_id,expires_at,room_token) VALUES(?,?,?,?,?)",
-              [
-                await hash(t),
-                b.email.toLowerCase(),
-                id,
-                iso(Date.now() + 900000),
-                b.roomToken || null,
-              ],
-            );
-            await this.consent(id);
-            return {
-              email: b.email.toLowerCase(),
-              token: t,
-              roomToken: b.roomToken,
-            };
-          }
-          case "verify": {
-            const th = await hash(input.token);
-            const v = await first(
-              env,
-              "SELECT * FROM email_tokens WHERE token_hash=? AND expires_at>?",
-              [th, iso()],
-            );
-            requireThat(v, 400, "This link is invalid or expired");
-            const existing = await first(
-              env,
-              "SELECT * FROM users WHERE email=?",
-              [v.email],
-            );
-            // A valid one-use email credential may upgrade an expired guest.
-            // Bans and suspensions still apply before issuing a new session.
-            const current = await user(env, v.user_id, {
-              allowExpiredGuest: true,
-            });
-            if (!existing && current.verified)
-              requireThat(
-                current.email === v.email,
-                409,
-                "Sign out before verifying a different email",
-              );
-            const id = existing?.id || v.user_id;
-            const signedInAccount = await user(env, id, {
-              allowExpiredGuest: !existing,
-            });
-            const t = token(),
-              csrf = token(),
-              sh = await hash(t);
-            const writes = [
-              stmt(env, "DELETE FROM email_tokens WHERE token_hash=?", [th]),
-            ];
-            if (!existing && !current.verified)
-              writes.push(
-                stmt(
-                  env,
-                  "UPDATE users SET email=?,verified=1,guest_expires_at=NULL WHERE id=?",
-                  [v.email, id],
-                ),
-                stmt(env, "DELETE FROM sessions WHERE user_id=?", [id]),
-              );
-            if (actor)
-              writes.push(
-                stmt(env, "DELETE FROM sessions WHERE token_hash=?", [
-                  actor.sessionHash,
-                ]),
-              );
-            writes.push(
-              stmt(
-                env,
-                "INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(?,?,?,?)",
-                [sh, id, csrf, iso(Date.now() + 604800000)],
-              ),
-            );
-            if (signedInAccount.role !== "USER")
-              writes.push(
-                auditStatement(env, id, "staff.sign_in", id, {
-                  method: "email",
-                  role: signedInAccount.role,
-                }),
-              );
-            await env.DB.batch(writes);
-            return { user: publicUser(await user(env, id)), csrf, token: t };
           }
           case "oauth.start": {
             if (input.oldBrowserHash)

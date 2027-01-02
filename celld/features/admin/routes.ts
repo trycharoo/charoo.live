@@ -32,7 +32,6 @@ export function adminRoutes(app: Hono<HttpEnv>) {
       ...(await c.env.MATCHER.getByName("charoo").status()),
       settings: await settings(c.env),
       providers: {
-        email: !!(c.env.RESEND_API_KEY || c.env.MAILPIT_URL),
         media: !!(c.env.MEDIA_SCANNER_URL && c.env.MEDIA_SCANNER_TOKEN),
         video: !!(
           c.env.LIVEKIT_API_KEY &&

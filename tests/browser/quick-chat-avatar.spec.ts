@@ -90,27 +90,87 @@ test("starting a quick chat says the profile picture is used and saves no avatar
   await expect.poll(() => calls).toEqual(["match"]);
 });
 
-test("quick chat cannot start without a profile picture", async ({
+test("quick chat without a profile picture lets them upload it in the quick chat dialog", async ({
   page,
   context,
 }) => {
   await visualFixture(context);
-  await page.route("**/api/profile/picture", (route) =>
-    route.fulfill({ json: { picture: null, uploadAvailable: true } }),
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGP4z8AARAwoFABE0AX7pM/egAAAAABJRU5ErkJggg==",
+    "base64",
   );
+  const id = "60000000-0000-4000-8000-000000000001";
+  let saved = false;
+  const calls: string[] = [];
+  await page.route("**/api/profile/picture", (route) =>
+    route.fulfill({
+      json: {
+        picture: saved ? { id, url: "/api/profile/picture/content" } : null,
+        uploadAvailable: true,
+      },
+    }),
+  );
+  await page.route("**/api/profile/picture/init", (route) =>
+    route.fulfill({
+      status: 201,
+      json: { id, url: `/api/profile/picture/${id}/upload` },
+    }),
+  );
+  let uploaded: Buffer | null = null;
+  await page.route(`**/api/profile/picture/${id}/upload`, (route) => {
+    expect(route.request().headers()["content-type"]).toBe("image/jpeg");
+    uploaded = route.request().postDataBuffer();
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/profile/picture/${id}/complete`, (route) => {
+    saved = true;
+    return route.fulfill({ json: { id, state: "APPROVED" } });
+  });
+  await page.route("**/api/match", (route) => {
+    calls.push("match");
+    return route.fulfill({ json: { queued: true } });
+  });
   await page.goto("/");
   await page
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("button", { name: "Quick chat", exact: true })
     .click();
-  await page.getByRole("button", { name: "Find a conversation" }).click();
+  // The button stays clickable; without a photo the dialog asks for one.
+  const find = page.getByRole("button", { name: "Find a conversation" });
+  await expect(find).toBeEnabled();
+  await find.click();
   const dialog = page.getByRole("dialog", { name: "Your profile picture" });
+  await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByText("Add a profile picture to use quick chat."),
+    dialog.getByText("Add a profile picture to start a quick chat."),
   ).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Start quick chat" }),
-  ).toBeDisabled();
-  await dialog.getByRole("button", { name: "Add one" }).click();
-  await expect(dialog).toHaveCount(0);
+    dialog.getByRole("button", { name: "Upload profile picture" }),
+  ).toBeFocused();
+  // Starting without a photo explains why instead of searching.
+  await dialog.getByRole("button", { name: "Start quick chat" }).click();
+  await expect(
+    page.getByText("Add a profile picture first to start a quick chat."),
+  ).toBeVisible();
+  expect(calls).toEqual([]);
+  await dialog
+    .getByLabel("Add profile picture", { exact: true })
+    .setInputFiles({ name: "me.png", mimeType: "image/png", buffer: image });
+  // Once saved, the uploader gives way to the usual photo notice.
+  await expect(
+    dialog.getByRole("button", { name: "Upload profile picture" }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByText("Quick chat uses your profile picture."),
+  ).toBeVisible();
+  // The 2x3 photo was center-cropped to a square JPEG before upload.
+  const size = await page.evaluate(async (b64) => {
+    const bitmap = await createImageBitmap(
+      await (await fetch(`data:image/jpeg;base64,${b64}`)).blob(),
+    );
+    return [bitmap.width, bitmap.height];
+  }, uploaded!.toString("base64"));
+  expect(size).toEqual([2, 2]);
+  await dialog.getByRole("button", { name: "Start quick chat" }).click();
+  await expect.poll(() => calls).toEqual(["match"]);
 });

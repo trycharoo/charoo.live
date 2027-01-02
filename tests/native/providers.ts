@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import { jwtVerify } from "jose";
 import { nativeProviderPort } from "../../celld/scripts/ports";
 const state = {
-  mail: [] as any[],
   scans: [] as any[],
   ai: [] as any[],
   terminations: [] as any[],
@@ -24,11 +23,6 @@ const server = createServer(async (request, response) => {
     }
     if (request.url === "/control") {
       Object.assign(state, body);
-      response.end("{}");
-      return;
-    }
-    if (request.url === "/api/v1/send") {
-      state.mail.push(body);
       response.end("{}");
       return;
     }

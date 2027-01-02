@@ -6,9 +6,6 @@ export const workerEnvironment = {
   optional: [
     "NODE_ENV",
     "CORS_ORIGIN",
-    "EMAIL_FROM",
-    "RESEND_API_KEY",
-    "MAILPIT_URL",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
     "MEDIA_SCANNER_URL",
@@ -114,8 +111,6 @@ export function selectWorkerEnvironment(
         `Configure all provider variables together: ${group.join(", ")}`,
       );
   }
-  if (selected.NODE_ENV === "production" && selected.MAILPIT_URL)
-    throw new Error("MAILPIT_URL is local only");
   return selected;
 }
 

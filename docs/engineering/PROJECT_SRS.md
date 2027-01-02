@@ -59,7 +59,7 @@ These observations describe inspected source/configuration, not production execu
 
 Public requests remain under `/api`; payload schemas are [shared contracts](../../packages/contracts/src/index.ts), with behavior in routes. Notification, room and discovery sockets use `/api/events/socket`, `/api/rooms/:roomId/socket` and `/api/discovery/socket`. Reconnection repairs authoritative state; message writes remain REST with `clientMessageId`. Preserve origin/CSRF, session and current-permission checks across affected boundaries.
 
-[Provider contracts](../../README.md#providers) cover Mailpit/Resend, Google, authenticated scanning, LiveKit and assistant HTTP. Code presence does not establish credentials, flags or provider interoperability. Preserve explicit unavailability and IMP-02's warning.
+[Provider contracts](../../README.md#providers) cover Google, authenticated scanning, LiveKit and assistant HTTP. Code presence does not establish credentials, flags or provider interoperability. Preserve explicit unavailability and IMP-02's warning.
 
 ## Nonfunctional requirements and frontend responsibilities
 

@@ -10,6 +10,7 @@ import { QuickChatDisclosure } from "./QuickChatDisclosure";
 import { useTheme } from "./useTheme";
 import { Toast, type ToastMessage, type ToastTone } from "./Toast";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -954,7 +955,7 @@ export function App() {
   }, [ringingId]);
   // Consent is per sign-in: never leave the boxes pre-ticked for the next person on this device.
   useEffect(() => {
-    if (modal !== "guest" && modal !== "email") {
+    if (modal !== "guest" && modal !== "signIn") {
       setAdultOk(false);
       setPrivacyOk(false);
     }
@@ -1038,7 +1039,7 @@ export function App() {
                 account_conflict:
                   "That Google account belongs to a different identity. Sign out before switching accounts.",
                 email_required:
-                  "Sign in using an email link first, then connect Google from your profile.",
+                  "Use a Gmail or Google Workspace account to sign in with Google.",
               };
               notify(
                 messages[authError] ||
@@ -1048,22 +1049,6 @@ export function App() {
             } else if (googleResult === "google") {
               notify("Signed in with Google. Welcome to Charoo.");
             }
-          }
-          const verification = new URLSearchParams(location.hash.slice(1)).get(
-            "verify",
-          );
-          if (verification) {
-            params.delete("verify");
-            window.history.replaceState(
-              null,
-              "",
-              `${location.pathname}${location.search}${params.size ? `#${params}` : ""}`,
-            );
-            const result = await api("/auth/verify", "POST", {
-              token: verification,
-            });
-            setCsrf(result.csrf);
-            notify("Email verified. Welcome to Charoo.");
           }
           await me();
           if (params.has("room")) setModal("joinProfile");
@@ -1549,21 +1534,6 @@ export function App() {
       }
       setModal(null);
       setJoinProfilePending(false);
-    });
-  }
-  async function email(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    await act(async () => {
-      const r = await api("/auth/email", "POST", {
-        email: field(form, "email"),
-        adultConsent: adultOk,
-        privacyConsent: privacyOk,
-        roomToken:
-          new URLSearchParams(location.hash.slice(1)).get("room") || undefined,
-      });
-      notify(r.message, "wait");
-      setModal(null);
     });
   }
   async function signInWithGoogle() {
@@ -2067,7 +2037,18 @@ export function App() {
       await loadSocial();
     });
   }
-  const toggleQuickChat = () => {
+  // The cached photo may still be loading, so ask the server before prompting.
+  const hasPhoto = async () =>
+    Boolean(
+      myPhotoUrl ||
+        (await api<{ picture: { url: string } | null }>("/profile/picture")
+          .then((s) => {
+            setMyPhotoUrl(s.picture?.url ?? null);
+            return s.picture;
+          })
+          .catch(() => null)),
+    );
+  const toggleQuickChat = async () => {
     if (!user) {
       setModal("guest");
       return;
@@ -2080,10 +2061,15 @@ export function App() {
       });
       return;
     }
-    // Remind them their profile picture is used before each new quick chat.
+    await hasPhoto();
+    // FR-12: the dialog shows their picture, or lets them upload the required one.
     setModal("quickAvatar");
   };
   const startQuickChat = async () => {
+    if (!(await hasPhoto())) {
+      notify("Add a profile picture first to start a quick chat.", "info");
+      return;
+    }
     setModal(null);
     act(async () => {
       await heartbeat();
@@ -2104,6 +2090,27 @@ export function App() {
   const isMuted = Boolean(
     active?.mutedUntil && Date.parse(active.mutedUntil) > Date.now(),
   );
+  const revealStage =
+    active?.type === "STRANGER"
+      ? active.pictureSharing?.eligible
+        ? 3
+        : active.pictureSharing?.lighter
+          ? 2
+          : active.asl_revealed
+            ? 1
+            : 0
+      : -1;
+  const seenStage = useRef<Record<string, number>>({});
+  const [revealAnchor, setRevealAnchor] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!active || revealStage < 0) return;
+    const before = seenStage.current[active.id];
+    seenStage.current[active.id] = revealStage;
+    // Only a reveal seen live moves the card down; a reopened room keeps it at the top.
+    const last = messages[messages.length - 1];
+    if (before !== undefined && revealStage > before && last)
+      setRevealAnchor((r) => ({ ...r, [active.id]: last.id }));
+  }, [active?.id, revealStage]);
   // Quick chat: pictures unlock with the profile card (server enforces too).
   const picturesLocked = active?.type === "STRANGER" && !active.asl_revealed;
   useEffect(() => {
@@ -2129,6 +2136,37 @@ export function App() {
         <p>Getting your room ready…</p>
       </div>
     );
+  // FR-12: the card lives in the message stream (at the top until the reveal, then
+  // where the reveal happened) so it scrolls away like a message instead of covering it.
+  const disclosureCard =
+    active?.type === "STRANGER" && user ? (
+      <QuickChatDisclosure
+        key={active.id}
+        userId={user.id}
+        aslRevealed={Boolean(active.asl_revealed)}
+        participants={active.participants || []}
+        sharing={active.pictureSharing}
+        add={
+          peers[0] && !blocks.some((b) => b.id === peers[0].id)
+            ? {
+                requested: requested.has(`${peers[0].id}:CONTACT`),
+                disabled: busy || !user.verified || !peers[0].verified,
+                hint: !user.verified
+                  ? "Sign in with Google to add contacts."
+                  : !peers[0].verified
+                    ? "They haven't signed in with Google yet, so they can't be added."
+                    : undefined,
+                onClick: () => request(peers[0].id, "CONTACT"),
+              }
+            : undefined
+        }
+      />
+    ) : null;
+  const disclosureAnchor = active && revealAnchor[active.id];
+  const disclosureInline = Boolean(
+    disclosureAnchor && messages.some((m) => m.id === disclosureAnchor),
+  );
+
   return (
     <div className={`app ${active ? "in-chat" : ""}`}>
       {mobileNav && (
@@ -2401,7 +2439,7 @@ export function App() {
             {!user && (
               <button
                 className="button small"
-                onClick={() => setModal("email")}
+                onClick={() => setModal("signIn")}
               >
                 Sign in <ArrowUpRight size={15} />
               </button>
@@ -2540,7 +2578,7 @@ export function App() {
                 <button
                   className="text-button"
                   onClick={() =>
-                    user?.verified ? setModal("public") : setModal("email")
+                    user?.verified ? setModal("public") : setModal("signIn")
                   }
                 >
                   Create a room <Plus size={16} />
@@ -2553,11 +2591,11 @@ export function App() {
                   </span>
                   <h3>A room for every conversation.</h3>
                   <p>
-                    Verify your email to discover public topic rooms and meet
+                    Sign in with Google to discover public topic rooms and meet
                     other verified members. You can create or join a room by
                     link as a guest.
                   </p>
-                  <button className="button" onClick={() => setModal("email")}>
+                  <button className="button" onClick={() => setModal("signIn")}>
                     Explore with a verified account <ArrowRight size={16} />
                   </button>
                   <button className="text-button" onClick={startSharedRoom}>
@@ -3116,11 +3154,11 @@ export function App() {
             {!user?.verified ? (
               <div className="empty">
                 <p>
-                  Verify your email to save contacts and accept private chat
+                  Sign in with Google to save contacts and accept private chat
                   requests.
                 </p>
-                <button className="button" onClick={() => setModal("email")}>
-                  Verify email
+                <button className="button" onClick={() => setModal("signIn")}>
+                  Sign in with Google
                 </button>
               </div>
             ) : (
@@ -3224,7 +3262,10 @@ export function App() {
                 <ProfilePicture
                   key={user.id}
                   displayName={user.displayName}
-                  onUploaded={() => setPhotoVersion((v) => v + 1)}
+                  onUploaded={(url) => {
+                    setPhotoVersion((v) => v + 1);
+                    setMyPhotoUrl(url);
+                  }}
                 >
                   <div className="profile-status-copy">
                     <h2>{user.displayName}</h2>
@@ -3242,7 +3283,7 @@ export function App() {
                       {!user.verified && (
                         <button
                           className="text-button"
-                          onClick={() => setModal("email")}
+                          onClick={() => setModal("signIn")}
                         >
                           Verify & keep this identity
                         </button>
@@ -3250,7 +3291,7 @@ export function App() {
                       {googleEnabled && (
                         <button
                           className="text-button"
-                          onClick={() => setModal("email")}
+                          onClick={() => setModal("signIn")}
                         >
                           Connect Google
                         </button>
@@ -3445,37 +3486,6 @@ export function App() {
             </div>
             <div className="chat-layout">
               <div className="chat-main">
-                {/* FR-12: shown until the reveal, with no counts, so how close it is stays a mystery. */}
-                {active.type === "STRANGER" && user && !active.asl_revealed && (
-                  <p className="quick-chat-keep-chatting" role="status">
-                    Keep on chatting to reveal profile
-                  </p>
-                )}
-                {/* FR-12: pinned above the history so the reveal is seen, not buried under new messages. */}
-                {active.type === "STRANGER" && user && (
-                  <QuickChatDisclosure
-                    key={active.id}
-                    userId={user.id}
-                    aslRevealed={Boolean(active.asl_revealed)}
-                    participants={active.participants || []}
-                    sharing={active.pictureSharing}
-                    add={
-                      peers[0] && !blocks.some((b) => b.id === peers[0].id)
-                        ? {
-                            requested: requested.has(`${peers[0].id}:CONTACT`),
-                            disabled:
-                              busy || !user.verified || !peers[0].verified,
-                            hint: !user.verified
-                              ? "Verify your email to add contacts."
-                              : !peers[0].verified
-                                ? "They haven't verified their email yet, so they can't be added."
-                                : undefined,
-                            onClick: () => request(peers[0].id, "CONTACT"),
-                          }
-                        : undefined
-                    }
-                  />
-                )}
                 {active.type === "STRANGER" &&
                   peers.length > 0 &&
                   peers.every((p: any) => p.online === false) && (
@@ -3529,109 +3539,117 @@ export function App() {
                         : "Say hello, be kind, and enjoy the conversation."}
                     </p>
                   </div>
+                  {!disclosureInline && disclosureCard}
 
                   {messages.map((m) => (
-                    <div
-                      className={`message ${m.senderId === user?.id ? "own" : ""}`}
-                      key={m.id}
-                    >
-                      <span className="message-name">
-                        {m.senderId === user?.id ? "You" : m.name}{" "}
-                        <small>
-                          {new Date(m.createdAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </small>
-                      </span>
-                      <div className="message-bubble">
-                        {m.replyTo && (
-                          <div className="message-quote">
-                            <strong>
-                              {m.replyPreview?.name || "Original message"}
-                            </strong>
-                            <span>
-                              {m.replyPreview?.text ||
-                                "Original message unavailable."}
-                            </span>
-                          </div>
-                        )}
-                        {m.attachmentMime?.startsWith("image/") ? (
-                          <a
-                            className="message-image"
-                            href={`/api/media/${m.attachmentId}/content`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <img
-                              src={`/api/media/${m.attachmentId}/content`}
-                              alt={`Picture from ${m.name}`}
-                              loading="lazy"
-                            />
-                          </a>
-                        ) : (
-                          m.text
-                        )}
-                        {m.attachmentId &&
-                          !m.attachmentMime?.startsWith("image/") && (
-                            <button
-                              className="text-button"
-                              onClick={() =>
-                                act(async () => {
-                                  const r = await api(
-                                    `/media/${m.attachmentId}/download`,
-                                  );
-                                  window.open(
-                                    r.url,
-                                    "_blank",
-                                    "noopener,noreferrer",
-                                  );
-                                })
-                              }
-                            >
-                              <Download size={15} />
-                              Download attachment
-                            </button>
+                    <Fragment key={m.id}>
+                      <div
+                        className={`message ${m.senderId === user?.id ? "own" : ""}`}
+                      >
+                        <span className="message-name">
+                          {m.senderId === user?.id ? "You" : m.name}{" "}
+                          <small>
+                            {new Date(m.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </small>
+                        </span>
+                        <div className="message-bubble">
+                          {m.replyTo && (
+                            <div className="message-quote">
+                              <strong>
+                                {m.replyPreview?.name || "Original message"}
+                              </strong>
+                              <span>
+                                {m.replyPreview?.text ||
+                                  "Original message unavailable."}
+                              </span>
+                            </div>
                           )}
+                          {m.attachmentMime?.startsWith("image/") ? (
+                            <a
+                              className="message-image"
+                              href={`/api/media/${m.attachmentId}/content`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <img
+                                src={`/api/media/${m.attachmentId}/content`}
+                                alt={`Picture from ${m.name}`}
+                                loading="lazy"
+                              />
+                            </a>
+                          ) : (
+                            m.text
+                          )}
+                          {m.attachmentId &&
+                            !m.attachmentMime?.startsWith("image/") && (
+                              <button
+                                className="text-button"
+                                onClick={() =>
+                                  act(async () => {
+                                    const r = await api(
+                                      `/media/${m.attachmentId}/download`,
+                                    );
+                                    window.open(
+                                      r.url,
+                                      "_blank",
+                                      "noopener,noreferrer",
+                                    );
+                                  })
+                                }
+                              >
+                                <Download size={15} />
+                                Download attachment
+                              </button>
+                            )}
+                        </div>
+                        <div className="message-tools">
+                          {m.senderId === user?.id && (
+                            <small>{m.readBy?.length ? "Seen" : "Sent"}</small>
+                          )}
+                          <button
+                            disabled={isMuted}
+                            onClick={() => setReply(m)}
+                          >
+                            Reply
+                          </button>
+                          <button
+                            disabled={isMuted}
+                            onClick={() =>
+                              act(async () => {
+                                await api(
+                                  `/rooms/${active.id}/reactions`,
+                                  "POST",
+                                  {
+                                    messageId: m.id,
+                                    emoji: "❤️",
+                                    remove:
+                                      m.reactions["❤️"]?.includes(user!.id) ||
+                                      false,
+                                  },
+                                );
+                                await refreshChat();
+                              })
+                            }
+                          >
+                            ♡ {m.reactions["❤️"]?.length || ""}
+                          </button>
+                          <button
+                            onClick={() => {
+                              setReply(m);
+                              setModal("report");
+                            }}
+                          >
+                            Report
+                          </button>
+                        </div>
                       </div>
-                      <div className="message-tools">
-                        {m.senderId === user?.id && (
-                          <small>{m.readBy?.length ? "Seen" : "Sent"}</small>
-                        )}
-                        <button disabled={isMuted} onClick={() => setReply(m)}>
-                          Reply
-                        </button>
-                        <button
-                          disabled={isMuted}
-                          onClick={() =>
-                            act(async () => {
-                              await api(
-                                `/rooms/${active.id}/reactions`,
-                                "POST",
-                                {
-                                  messageId: m.id,
-                                  emoji: "❤️",
-                                  remove:
-                                    m.reactions["❤️"]?.includes(user!.id) ||
-                                    false,
-                                },
-                              );
-                              await refreshChat();
-                            })
-                          }
-                        >
-                          ♡ {m.reactions["❤️"]?.length || ""}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setReply(m);
-                            setModal("report");
-                          }}
-                        >
-                          Report
-                        </button>
-                      </div>
-                    </div>
+                      {disclosureInline &&
+                        m.id === disclosureAnchor &&
+                        disclosureCard}
+                    </Fragment>
                   ))}
                   {pending
                     .filter((p) => p.roomId === active.id)
@@ -4381,7 +4399,7 @@ export function App() {
                   ? "Start a conversation"
                   : modal === "quickAvatar"
                     ? "Your profile picture"
-                    : modal === "email"
+                    : modal === "signIn"
                       ? "Sign in to Charoo"
                       : modal === "joinProfile" || modal === "joinAs"
                         ? "Join this room"
@@ -4449,7 +4467,7 @@ export function App() {
               </button>
             </div>
           ) : null}
-          {["guest", "email"].includes(modal) && (
+          {["guest", "signIn"].includes(modal) && (
             <fieldset className="legal-consent">
               <legend>Before you continue</legend>
               <label className="checkbox">
@@ -4482,7 +4500,7 @@ export function App() {
               </label>
             </fieldset>
           )}
-          {googleEnabled && ["guest", "email"].includes(modal) && (
+          {googleEnabled && ["guest", "signIn"].includes(modal) && (
             <div className="google-sign-in">
               <button
                 type="button"
@@ -4493,9 +4511,11 @@ export function App() {
                 <img src="/google-g.png" width={20} height={20} alt="" />
                 Continue with Google
               </button>
-              <div className="auth-divider">
-                <span>or</span>
-              </div>
+              {modal === "guest" && (
+                <div className="auth-divider">
+                  <span>or</span>
+                </div>
+              )}
             </div>
           )}
           {modal === "newChat" ? null : modal === "quickAvatar" && user ? (
@@ -4507,34 +4527,35 @@ export function App() {
               }}
             >
               {/* FR-12: quick chat always shows the real profile picture; premade avatars are for group rooms. */}
-              <div className="quick-chat-photo-notice" role="status">
-                <PersonAvatar
-                  name={user.displayName}
-                  picture={myPhotoUrl ? { url: myPhotoUrl } : null}
-                />
-                <p>
-                  <strong>Quick chat uses your profile picture.</strong> The
-                  other person sees it as your conversation goes on. Premade
-                  avatars are only for group rooms.
-                </p>
-              </div>
-              {!myPhotoUrl && (
-                <p className="form-note" role="alert">
-                  Add a profile picture to use quick chat.{" "}
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setModal(null);
-                      choosePage("profile");
-                    }}
-                  >
-                    Add one
-                  </button>
-                </p>
+              {myPhotoUrl ? (
+                <div className="quick-chat-photo-notice" role="status">
+                  <PersonAvatar
+                    name={user.displayName}
+                    picture={{ url: myPhotoUrl }}
+                  />
+                  <p>
+                    <strong>Quick chat uses your profile picture.</strong> The
+                    other person sees it as your conversation goes on. Premade
+                    avatars are only for group rooms.
+                  </p>
+                </div>
+              ) : (
+                <ProfilePicture
+                  displayName={user.displayName}
+                  prompt
+                  onUploaded={(url) => {
+                    setPhotoVersion((v) => v + 1);
+                    setMyPhotoUrl(url);
+                  }}
+                >
+                  <p>
+                    <strong>Quick chat uses your profile picture.</strong> Add
+                    one here to start. Premade avatars are only for group rooms.
+                  </p>
+                </ProfilePicture>
               )}
               <DistanceSlider />
-              <button className="button" disabled={busy || !myPhotoUrl}>
+              <button className="button" disabled={busy}>
                 Start quick chat <ArrowRight size={16} />
               </button>
             </form>
@@ -4544,8 +4565,8 @@ export function App() {
             <form onSubmit={startGuest}>
               <p>
                 {hasRoomInvite
-                  ? "Choose a nickname to join the invited room. You can sign in with Google or email to keep your identity."
-                  : "Choose a nickname for your temporary guest identity. You can add your email later to keep it."}
+                  ? "Choose a nickname to join the invited room. You can sign in with Google to keep your identity."
+                  : "Choose a nickname for your temporary guest identity. You can sign in with Google later to keep it."}
               </p>
               <JoinProfileFields />
               <p className="form-note">
@@ -4558,13 +4579,6 @@ export function App() {
                 disabled={busy || !adultOk || !privacyOk}
               >
                 Continue as guest <ArrowRight size={16} />
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => setModal("email")}
-              >
-                Sign in with email instead
               </button>
             </form>
           ) : modal === "joinProfile" ? (
@@ -4611,27 +4625,13 @@ export function App() {
                 Join room <ArrowRight size={16} />
               </button>
             </form>
-          ) : modal === "email" ? (
-            <form onSubmit={email}>
+          ) : modal === "signIn" ? (
+            <div className="sign-in-options">
               <p>
-                We’ll email you a sign-in link. Keep your name and connections
-                across visits, with no password to remember.
+                {googleEnabled
+                  ? "Sign in with Google to keep your name and connections across visits, with no password to remember."
+                  : "Google sign-in isn’t available right now. You can still continue as a guest."}
               </p>
-              <label>
-                Email
-                <input
-                  type="email"
-                  name="email"
-                  required
-                  placeholder="you@example.com"
-                />
-              </label>
-              <button
-                className="button"
-                disabled={busy || !adultOk || !privacyOk}
-              >
-                Send my sign-in link <ArrowRight size={16} />
-              </button>
               {!user && (
                 <button
                   type="button"
@@ -4641,7 +4641,7 @@ export function App() {
                   Continue as guest instead
                 </button>
               )}
-            </form>
+            </div>
           ) : ["share", "invite"].includes(modal) ? (
             <>
               <p>

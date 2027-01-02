@@ -66,15 +66,6 @@ const consentSchema = z.object({
 export const guestSchema = z
   .object({ profile: profileSchema.optional() })
   .and(consentSchema);
-export const emailSchema = z
-  .object({
-    email: z.string().email().max(254),
-    roomToken: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{43}$/)
-      .optional(),
-  })
-  .and(consentSchema);
 export const roomSchema = z.object({
   clientOperationId: z
     .string()

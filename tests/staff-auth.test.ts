@@ -38,18 +38,21 @@ function request(
   );
 }
 
-async function emailCredential(f: Fixture, userId: string) {
+// Sign an existing verified account in through Google (the only sign-in).
+async function googleSignIn(f: Fixture, userId: string) {
   const account = await f.db
     .prepare("SELECT email FROM users WHERE id=?")
     .bind(userId)
     .first();
-  return unwrap(
-    await f.app.command(null, "email", {
+  return f.app.command(null, "oauth.finish", {
+    identity: {
+      subject: `google-${userId}`,
       email: account.email,
-      adultConsent: true,
-      privacyConsent: true,
-    }),
-  );
+      name: "Staff",
+      emailAuthoritative: true,
+    },
+    sessionHash: null,
+  });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -119,64 +122,12 @@ describe("staff authentication and auditing", () => {
     ).toBe(403);
   });
 
-  it("sends email links back to the requesting configured app", async () => {
-    const f = await fixture();
-    f.env.CORS_ORIGIN = `${adminOrigin}, http://127.0.0.1:5181`;
-    f.env.MAILPIT_URL = "http://mailpit.test";
-    const send = vi.fn(async () => new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", send);
-    for (const origin of [
-      adminOrigin,
-      "http://127.0.0.1:5181",
-      "http://localhost:5179",
-      f.env.WEB_ORIGIN,
-    ]) {
-      const response = await request(
-        f,
-        "/auth/email",
-        "POST",
-        {
-          email: "staff@example.com",
-          adultConsent: true,
-          privacyConsent: true,
-        },
-        undefined,
-        origin,
-      );
-      expect(response.status).toBe(200);
-      const [, init] = send.mock.calls.at(-1)! as unknown as [
-        string,
-        RequestInit,
-      ];
-      expect(JSON.parse(String(init.body)).Text).toContain(
-        `${origin}/#verify=`,
-      );
-    }
-    const rejected = await request(
-      f,
-      "/auth/email",
-      "POST",
-      {
-        email: "staff@example.com",
-        adultConsent: true,
-        privacyConsent: true,
-      },
-      undefined,
-      "https://foreign.example",
-    );
-    expect(rejected.status).toBe(403);
-    expect(send).toHaveBeenCalledTimes(4);
-  });
-
   it.each(["ADMIN", "MODERATOR", "SUPPORT"])(
-    "audits %s email sign-in and sign-out without credentials in the log",
+    "audits %s Google sign-in and sign-out without credentials in the log",
     async (role) => {
       const f = await fixture(),
         staff = await f.guest(true, role);
-      const credential = await emailCredential(f, staff.actor.userId);
-      const signedIn = unwrap(
-        await f.app.command(null, "verify", { token: credential.token }),
-      );
+      const signedIn = unwrap(await googleSignIn(f, staff.actor.userId));
       let logs = (
         await f.db
           .prepare(
@@ -190,10 +141,7 @@ describe("staff authentication and auditing", () => {
         target_id: staff.actor.userId,
         action: "staff.sign_in",
       });
-      expect(JSON.parse(logs[0].details)).toEqual({ role, method: "email" });
-      expect(
-        await f.app.command(null, "verify", { token: credential.token }),
-      ).toMatchObject({ ok: false });
+      expect(JSON.parse(logs[0].details)).toEqual({ role, method: "google" });
       const actor = {
         userId: signedIn.user.id,
         sessionHash: await hash(signedIn.token),
@@ -218,12 +166,7 @@ describe("staff authentication and auditing", () => {
         action: "staff.sign_out",
       });
       expect(JSON.parse(logs[1].details)).toEqual({ role });
-      for (const secret of [
-        credential.token,
-        signedIn.token,
-        signedIn.csrf,
-        actor.sessionHash,
-      ]) {
+      for (const secret of [signedIn.token, signedIn.csrf, actor.sessionHash]) {
         expect(JSON.stringify(logs)).not.toContain(secret);
       }
     },
@@ -257,11 +200,8 @@ describe("staff authentication and auditing", () => {
       role: "ADMIN",
       method: "google",
     });
-    const regular = await f.guest(true),
-      credential = await emailCredential(f, regular.actor.userId);
-    const signedIn = unwrap(
-      await f.app.command(null, "verify", { token: credential.token }),
-    );
+    const regular = await f.guest(true);
+    const signedIn = unwrap(await googleSignIn(f, regular.actor.userId));
     unwrap(
       await f.app.command(
         { userId: signedIn.user.id, sessionHash: await hash(signedIn.token) },
@@ -278,14 +218,13 @@ describe("staff authentication and auditing", () => {
     ).toHaveLength(1);
   });
 
-  it("commits email credentials, session changes and their audit entries together", async () => {
+  it("commits Google sign-ins, session changes and their audit entries together", async () => {
     const f = await fixture(),
       staff = await f.guest(true, "ADMIN");
-    const credential = await emailCredential(f, staff.actor.userId);
     f.db.fail = (sql) => sql.includes("INSERT INTO audit_logs");
-    await expect(
-      f.app.command(null, "verify", { token: credential.token }),
-    ).rejects.toThrow("Injected storage interruption");
+    await expect(googleSignIn(f, staff.actor.userId)).rejects.toThrow(
+      "Injected storage interruption",
+    );
     expect(
       (
         await f.db
@@ -296,9 +235,7 @@ describe("staff authentication and auditing", () => {
     expect(
       (await f.db.prepare("SELECT * FROM sessions").all()).results,
     ).toHaveLength(1);
-    const signedIn = unwrap(
-      await f.app.command(null, "verify", { token: credential.token }),
-    );
+    const signedIn = unwrap(await googleSignIn(f, staff.actor.userId));
     const actor = {
       userId: signedIn.user.id,
       sessionHash: await hash(signedIn.token),

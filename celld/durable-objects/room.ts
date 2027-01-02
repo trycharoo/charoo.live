@@ -240,14 +240,14 @@ export class Room extends DurableObject<Env> {
     }
     return false;
   }
-  // FR-12 (PD-03): after 15 exchanges, each participant's current profile
-  // photo is shown to the other. Premade avatars are for group rooms only.
-  // There is no consent step.
+  // FR-12 (PD-03): from 5 exchanges the photo URL is delivered and the client
+  // shows it blurred, less so at 10 (`lighter`); at 15 (`eligible`) it is sharp. The blur is
+  // presentation only (accepted 2027-01-02). No consent step.
   private async pictureSharing(actor: Actor) {
     const picture = await currentPicture(this.env, actor.userId);
     const participants: { id: string; url: string }[] = [];
     const eligible = this.disclosureEligible(15);
-    if (eligible)
+    if (this.disclosureEligible(5))
       for (const p of this.people()) {
         if (p.state !== "JOINED") continue;
         try {
@@ -264,6 +264,8 @@ export class Room extends DurableObject<Env> {
       }
     return {
       eligible,
+      // A milestone flag, not a count: the client lightens the blur at 10 exchanges.
+      lighter: this.disclosureEligible(10),
       self: { hasPicture: !!picture },
       participants,
     };
@@ -276,12 +278,12 @@ export class Room extends DurableObject<Env> {
     )[0];
     return r ? JSON.parse(r.data) : undefined;
   }
-  // Whether other members of this room may see the person's real photo:
-  // quick chat after 15 exchanges, 1:1 rooms always, group rooms only when
+  // Whether other members of this room may fetch the person's real photo:
+  // quick chat after 5 exchanges (blurred until 15 in the client), 1:1 rooms always, group rooms only when
   // they joined as their photo.
   private async photoShared(userId: string) {
     const type = this.meta().type;
-    if (type === "STRANGER") return this.disclosureEligible(15);
+    if (type === "STRANGER") return this.disclosureEligible(5);
     if (type === "PRIVATE" || type === "CONTACT") return true;
     return this.persona(userId)?.avatar === "photo";
   }

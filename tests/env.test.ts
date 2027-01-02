@@ -55,14 +55,15 @@ describe("Worker environment", () => {
       selectWorkerEnvironment({ ...required, GOOGLE_CLIENT_ID: "partial" }),
     ).toThrow();
   });
-  it("rejects Mailpit and HTTP origins in production", () => {
-    expect(() =>
+  it("rejects HTTP origins in production and drops the removed email settings", () => {
+    expect(
       selectWorkerEnvironment({
         ...required,
         NODE_ENV: "production",
         MAILPIT_URL: "http://localhost:8025",
+        RESEND_API_KEY: "old",
       }),
-    ).toThrow();
+    ).not.toHaveProperty("MAILPIT_URL");
     expect(() =>
       selectWorkerEnvironment({
         ...required,

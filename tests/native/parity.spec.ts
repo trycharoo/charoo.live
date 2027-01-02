@@ -200,122 +200,24 @@ test("production assets, room sockets, REST writes and unauthorized socket activ
     await outsider.context.close();
   }
 });
-test("email upgrades keep the identity, rotate sessions and consume links once", async ({
+test("email sign-in routes are gone; Google is the only sign-in", async ({
   browser,
 }) => {
   const a = await identity(browser);
   try {
-    const email = `${crypto.randomUUID()}@fixture.example`;
-    expect(
-      (
-        await a.api("/auth/email", "POST", {
-          email,
-          adultConsent: true,
-          privacyConsent: true,
-        })
-      ).status(),
-    ).toBe(200);
-    const state = await (
-      await a.context.request.get(`${providers}/state`)
-    ).json();
-    const sent = state.mail.find((m: any) => m.To[0].Email === email);
-    const token = /#verify=([A-Za-z0-9_-]+)/.exec(sent.Text)![1];
-    // A fresh page has no in-memory CSRF token. A one-use mailbox capability still completes sign-in.
-    const verified = await a.context.request.post(`${base}/api/auth/verify`, {
-      headers: { Origin: base },
-      data: { token },
-    });
-    expect(verified.status()).toBe(200);
-    const result = await verified.json();
-    expect(result.user.id).toBe(a.session.user.id);
-    expect(result.user.verified).toBe(true);
-    expect(
-      (
-        await a.context.request.get(`${base}/api/me`, {
-          headers: { Cookie: `charoo_session=${a.session.token}` },
-        })
-      ).status(),
-    ).toBe(401);
-    expect(
-      (
-        await a.context.request.post(`${base}/api/auth/verify`, {
-          headers: { Origin: base },
-          data: { token },
-        })
-      ).status(),
-    ).toBe(400);
+    for (const path of ["/auth/email", "/auth/verify"])
+      expect(
+        (
+          await a.api(path, "POST", {
+            email: "gone@fixture.example",
+            token: "x".repeat(43),
+            adultConsent: true,
+            privacyConsent: true,
+          })
+        ).status(),
+      ).toBe(404);
   } finally {
     await a.context.close();
-  }
-});
-test("email sign-in returns to the invited room in the browser", async ({
-  browser,
-}) => {
-  const host = await identity(browser),
-    guest = await identity(browser);
-  try {
-    const room = await group(host, "Email invitation room");
-    const roomToken = new URL(room.shareUrl).hash.slice(6);
-    const email = `${crypto.randomUUID()}@fixture.example`;
-    expect(
-      (
-        await guest.api("/auth/email", "POST", {
-          email,
-          adultConsent: true,
-          privacyConsent: true,
-          roomToken,
-        })
-      ).status(),
-    ).toBe(200);
-    const state = await (
-      await guest.context.request.get(`${providers}/state`)
-    ).json();
-    const sent = state.mail.find((m: any) => m.To[0].Email === email);
-    const link = sent.Text.match(/http[^\s]+/)[0];
-    expect(new URL(link).hash).toContain(`room=${roomToken}`);
-    const page = await guest.context.newPage();
-    await page.goto(link);
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page
-      .getByLabel("Nickname", { exact: true })
-      .fill("Email room friend");
-    await page.getByRole("button", { name: "Join room", exact: true }).click();
-    await expect(page.getByText(/is pending/)).toBeVisible();
-    // Shared-room link joins wait for host approval; the guest page picks
-    // up the approval through its join-status polling.
-    let queue: any[] = [];
-    await expect
-      .poll(
-        async () =>
-          (queue = await (
-            await host.api(`/rooms/${room.id}/join-requests`)
-          ).json()).length,
-        { timeout: 10000 },
-      )
-      .toBe(1);
-    expect(
-      (
-        await host.api(
-          `/rooms/${room.id}/join-requests/${queue[0].id}/respond`,
-          "POST",
-          { accept: true },
-        )
-      ).status(),
-    ).toBe(200);
-    await expect(
-      page.getByRole("heading", { name: "Email invitation room", exact: true }),
-    ).toBeVisible({ timeout: 15000 });
-    await expect(page.locator(".messages")).toBeVisible();
-    await expect.poll(() => new URL(page.url()).hash).toBe("");
-    const me = await (await guest.context.request.get(`${base}/api/me`)).json();
-    expect(me.user).toMatchObject({
-      id: guest.session.user.id,
-      verified: true,
-      displayName: "Email room friend",
-    });
-  } finally {
-    await host.context.close();
-    await guest.context.close();
   }
 });
 test("Google cancellation preserves browser binding, PKCE and invitation navigation", async ({
