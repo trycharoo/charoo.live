@@ -6296,6 +6296,13 @@ canvas {
   gap: 4px;
   flex: 1;
 }
+.age-range-inputs input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.age-range .form-error {
+  color: var(--danger);
+  font-size: 11px;
+}
 .contact-profile {
   display: block;
   font-size: 12px;
