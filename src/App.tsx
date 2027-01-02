@@ -324,6 +324,60 @@ const savedMaxKm = (): number | null => {
     ? Math.min(v, KM_MAX)
     : null;
 };
+// Quick-chat age range, kept on this device. Empty bound means open-ended.
+const savedAge = (key: "minAge" | "maxAge"): number | null => {
+  const v = Number(localStorage.getItem(`charoo.${key}`));
+  return Number.isInteger(v) && v >= 18 && v <= 120 ? v : null;
+};
+const matchSearch = () => {
+  const minAge = savedAge("minAge"),
+    maxAge = savedAge("maxAge");
+  // A reversed range would be rejected; drop the upper bound instead.
+  return {
+    maxKm: savedMaxKm(),
+    minAge,
+    maxAge: minAge != null && maxAge != null && maxAge < minAge ? null : maxAge,
+  };
+};
+function AgeRange() {
+  const [ages, setAges] = useState(() => ({
+    minAge: savedAge("minAge"),
+    maxAge: savedAge("maxAge"),
+  }));
+  const bound = (key: "minAge" | "maxAge", label: string) => (
+    <label>
+      {label}
+      <input
+        type="number"
+        inputMode="numeric"
+        min={18}
+        max={120}
+        placeholder="Any"
+        value={ages[key] ?? ""}
+        onChange={(e) => {
+          const v = e.target.value === "" ? null : Number(e.target.value);
+          setAges((a) => ({ ...a, [key]: v }));
+          if (v != null && Number.isInteger(v) && v >= 18 && v <= 120)
+            localStorage.setItem(`charoo.${key}`, String(v));
+          else localStorage.removeItem(`charoo.${key}`);
+        }}
+      />
+    </label>
+  );
+  return (
+    <fieldset className="age-range">
+      <legend>Match age</legend>
+      <div className="age-range-inputs">
+        {bound("minAge", "From")}
+        {bound("maxAge", "To")}
+      </div>
+      <small className="form-note">
+        Both people's ranges apply. While a range is set, people who haven't
+        added their age are skipped. Ages are self-reported.
+      </small>
+    </fieldset>
+  );
+}
 // One-time device position for the map; falls back to the network estimate.
 const deviceLocation = () =>
   new Promise<{ lat: number; lon: number } | null>((resolve) => {
@@ -1202,7 +1256,7 @@ export function App() {
           await timeoutSearch();
           return;
         }
-        const result = await api("/match", "POST", { maxKm: savedMaxKm() });
+        const result = await api("/match", "POST", matchSearch());
         if (queueStartedAt.current !== startedAt) return;
         if (result.roomId) await connectMatch(result.roomId);
         else if (result.timedOut) await timeoutSearch();
@@ -1971,7 +2025,7 @@ export function App() {
       await loadSocial();
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const r = await api("/match", "POST", { maxKm: savedMaxKm() });
+      const r = await api("/match", "POST", matchSearch());
       const lead = notice ? `${notice} ` : "";
       if (r.roomId) {
         if (notice) notify(notice);
@@ -2074,7 +2128,7 @@ export function App() {
     act(async () => {
       await heartbeat();
       queueStartedAt.current = Date.now();
-      const result = await api("/match", "POST", { maxKm: savedMaxKm() });
+      const result = await api("/match", "POST", matchSearch());
       if (result.roomId) await connectMatch(result.roomId);
       else if (result.timedOut) {
         queueStartedAt.current = null;
@@ -4555,6 +4609,7 @@ export function App() {
                 </ProfilePicture>
               )}
               <DistanceSlider />
+              <AgeRange />
               <button className="button" disabled={busy}>
                 Start quick chat <ArrowRight size={16} />
               </button>

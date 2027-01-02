@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fixture } from "./runtime";
 import { app } from "../celld/http/app";
 import { unwrap } from "../celld/shared/errors";
-import { withinReach } from "../celld/durable-objects/matcher";
+import { agesFit, withinReach } from "../celld/durable-objects/matcher";
 
 const manila = { lat: 14.6, lon: 121.0 },
   quezonCity = { lat: 14.68, lon: 121.04 },
@@ -54,5 +54,37 @@ describe("Match location endpoint", () => {
       );
     expect(await (await get(u.token)).json()).toEqual({ at: null });
     expect((await get()).status).toBe(401);
+  });
+});
+
+describe("Quick-chat age range", () => {
+  it("needs both ranges to accept and skips unknown ages only when a range is set", () => {
+    const none = { age: 30, min_age: null, max_age: null };
+    expect(agesFit({ age: 25, minAge: 25, maxAge: 35 }, none)).toBe(true);
+    expect(agesFit({ age: 25, minAge: 31 }, none)).toBe(false);
+    expect(agesFit({ age: 25, maxAge: 29 }, none)).toBe(false);
+    expect(agesFit({ age: 25 }, { ...none, age: null })).toBe(true);
+    expect(agesFit({ age: 25, minAge: 18 }, { ...none, age: null })).toBe(
+      false,
+    );
+    expect(agesFit({ age: 25 }, { ...none, min_age: 26 })).toBe(false);
+    expect(agesFit({ age: null }, { ...none, max_age: 40 })).toBe(false);
+  });
+  it("skips waiting people outside the range", async () => {
+    const f = await fixture(),
+      [a, b, c] = [await f.guest(), await f.guest(), await f.guest()],
+      matcher = f.matcher.getByName("charoo");
+    // Guests here have no profile age, so a range excludes them.
+    expect(
+      unwrap(
+        await matcher.match(a.actor, { maxKm: null, at: null, minAge: 18 }),
+      ),
+    ).toMatchObject({ queued: true });
+    expect(
+      unwrap(await matcher.match(b.actor, { maxKm: null, at: null })),
+    ).toMatchObject({ queued: true });
+    expect(
+      unwrap(await matcher.match(c.actor, { maxKm: null, at: null })),
+    ).toMatchObject({ roomId: expect.any(String) });
   });
 });

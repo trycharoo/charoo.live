@@ -86,7 +86,7 @@ export function roomRoutes(app: Hono<HttpEnv>) {
     return c.json(
       unwrap(
         await c.env.MATCHER.getByName("charoo").match(who, {
-          maxKm: c.get("input").maxKm,
+          ...c.get("input"),
           at: approxLocation(c),
         }),
       ),
