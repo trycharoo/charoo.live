@@ -1,6 +1,13 @@
 import type { Hono } from "hono";
 import { z, requestSchema, reportSchema } from "@charoo/contracts";
-import { all, run, coordinator, roomStub, iso } from "../../shared/data";
+import {
+  all,
+  run,
+  coordinator,
+  roomStub,
+  iso,
+  ARCHIVE_KEEP_MS,
+} from "../../shared/data";
 import { requireThat, unwrap } from "../../shared/errors";
 import { actor, body, uuid, userRate, type HttpEnv } from "../../http/context";
 
@@ -159,8 +166,17 @@ export function socialRoutes(app: Hono<HttpEnv>) {
     return c.json(
       await all(
         c.env,
-        `SELECT a.room_id AS archive_id,u.id,u.display_name,a.last_chatted_at,a.archived_at,a.expires_at,u.verified AS reconnectable,(SELECT r.state FROM social_requests r WHERE r.requester_id=a.user_id AND r.target_id=u.id AND r.kind='RECONNECT' AND r.state<>'CANCELLED' AND r.created_at>=a.archived_at AND (r.state<>'PENDING' OR r.expires_at>?) ORDER BY r.created_at DESC LIMIT 1) AS reconnect_state FROM quick_chat_archives a JOIN users u ON u.id=a.peer_id WHERE a.user_id=? AND a.expires_at>? AND u.banned=0 AND (u.suspended_until IS NULL OR u.suspended_until<=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id)) ORDER BY a.archived_at DESC`,
-        [iso(), id, iso(), iso(), id, id],
+        `SELECT a.room_id AS archive_id,u.id,u.display_name,a.last_chatted_at,a.archived_at,a.expires_at,a.expires_at<=? AS grace_over,(SELECT r.state FROM social_requests r WHERE r.requester_id=a.user_id AND r.target_id=u.id AND r.kind='RECONNECT' AND r.state<>'CANCELLED' AND r.created_at>=a.archived_at AND (r.state<>'PENDING' OR r.expires_at>?) ORDER BY r.created_at DESC LIMIT 1) AS reconnect_state FROM quick_chat_archives a JOIN users u ON u.id=a.peer_id WHERE a.user_id=? AND a.expires_at>? AND (u.verified=1 OR u.guest_expires_at>?) AND u.banned=0 AND (u.suspended_until IS NULL OR u.suspended_until<=?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=? AND b.target_id=u.id) OR (b.target_id=? AND b.user_id=u.id)) ORDER BY a.archived_at DESC`,
+        [
+          iso(),
+          iso(),
+          id,
+          iso(Date.now() - ARCHIVE_KEEP_MS),
+          iso(),
+          iso(),
+          id,
+          id,
+        ],
       ),
     );
   });

@@ -831,5 +831,18 @@ describe("HTTP API", () => {
     expect(
       await (await request(f, "/requests", "GET", undefined, a)).json(),
     ).toEqual([]);
+    // After the 24-hour grace period the archive stays listed as paid-only
+    // for seven days after Next, then disappears.
+    expect((await history())[0].grace_over).toBe(0);
+    await f.db
+      .prepare("UPDATE quick_chat_archives SET expires_at=?")
+      .bind(new Date(Date.now() - 1000).toISOString())
+      .run();
+    expect((await history())[0].grace_over).toBe(1);
+    await f.db
+      .prepare("UPDATE quick_chat_archives SET expires_at=?")
+      .bind(new Date(Date.now() - 6 * 86400000 - 1000).toISOString())
+      .run();
+    expect(await history()).toEqual([]);
   });
 });

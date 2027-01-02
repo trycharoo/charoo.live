@@ -714,12 +714,152 @@ describe("Durable authorities and coordination", () => {
       .prepare("UPDATE quick_chat_archives SET expires_at=?")
       .bind(iso(Date.now() - 1000))
       .run();
+    // Past the free 24-hour grace period the archive asks for payment.
+    expect(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 402 });
+    // Seven days after Next the archive is gone.
+    await f.db
+      .prepare("UPDATE quick_chat_archives SET expires_at=?")
+      .bind(iso(Date.now() - 6 * 86400000 - 1000))
+      .run();
     expect(
       await f.app.command(b.actor, "social.create", {
         kind: "RECONNECT",
         targetId: a.actor.userId,
       }),
     ).toMatchObject({ ok: false, status: 404 });
+  });
+  it("lets a verified user reconnect with a guest, who verifies to accept", async () => {
+    const f = await fixture(),
+      a = await f.guest(),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    // Guest a presses Next; verified b is left behind.
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    // The guest must verify before accepting.
+    expect(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: true,
+      }),
+    ).toMatchObject({ ok: false, status: 403 });
+    await f.db
+      .prepare("UPDATE users SET verified=1,guest_expires_at=NULL WHERE id=?")
+      .bind(a.actor.userId)
+      .run();
+    const accepted = unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: true,
+      }),
+    );
+    expect((await roomStub(f.env, accepted.roomId).authorize(b.actor)).ok).toBe(
+      true,
+    );
+  });
+  it("keeps a guest's pending reconnect when they sign in to an existing account", async () => {
+    const f = await fixture(),
+      a = await f.guest(),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo"),
+      identity = {
+        subject: "returning",
+        email: "returning@gmail.com",
+        name: "Returning",
+        emailAuthoritative: true,
+      };
+    const account = unwrap(
+      await f.app.command(null, "oauth.finish", { identity, sessionHash: null }),
+    );
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    const signedIn = unwrap(
+      await f.app.command(a.actor, "oauth.finish", {
+        identity,
+        sessionHash: a.actor.sessionHash,
+      }),
+    );
+    expect(signedIn.user.id).toBe(account.user.id);
+    const { hash } = await import("../celld/shared/crypto");
+    const accepted = unwrap(
+      await f.app.command(
+        { userId: account.user.id, sessionHash: await hash(signedIn.token) },
+        "social.respond",
+        { id: req.id, accept: true },
+      ),
+    );
+    expect((await roomStub(f.env, accepted.roomId).authorize(b.actor)).ok).toBe(
+      true,
+    );
+  });
+  it("lets a guest decline a reconnect without verifying", async () => {
+    const f = await fixture(),
+      a = await f.guest(),
+      b = await f.guest(true),
+      matcher = f.matcher.getByName("charoo");
+    await matcher.match(a.actor);
+    const match = unwrap(await matcher.match(b.actor));
+    if (!("roomId" in match)) throw new Error("Expected match");
+    unwrap(
+      await roomStub(f.env, match.roomId).command(a.actor, "leave", {
+        next: true,
+      }),
+    );
+    await f.drain();
+    const req = unwrap(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    );
+    unwrap(
+      await f.app.command(a.actor, "social.respond", {
+        id: req.id,
+        accept: false,
+      }),
+    );
+    // An expired guest cannot be asked again or reached at all.
+    await f.db
+      .prepare("UPDATE users SET guest_expires_at=? WHERE id=?")
+      .bind(iso(Date.now() - 1000), a.actor.userId)
+      .run();
+    expect(
+      await f.app.command(b.actor, "social.create", {
+        kind: "RECONNECT",
+        targetId: a.actor.userId,
+      }),
+    ).toMatchObject({ ok: false, status: 400 });
   });
   it("does not duplicate an accepted reconnect, and a block cancels rather than declines a pending one", async () => {
     const f = await fixture(),

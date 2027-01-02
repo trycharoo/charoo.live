@@ -51,6 +51,14 @@ These link to the existing baseline rather than granting new approval. For futur
 - **Alternatives:** (1) Build paid checkout first. This needs a payment provider, secrets, webhooks and refunds, which the request did not cover. (2) Let either participant reconnect. That would mean writing an archive for the user who pressed Next, so someone who chose to leave could pull the other person back; it was not chosen.
 - **Revisit:** If reconnect becomes paid, add checkout before `social.create` accepts `RECONNECT`, and change the `reconnect_price` contract literal.
 
+## PD-04: Reconnect to guests, and a paid-only archive after the grace period
+
+- **Date/status:** 2027-01-02 / ACCEPTED. The product owner reported that Reconnect did not work after Next and chose these rules.
+- **Problem:** The button was disabled ("Unavailable") whenever the person who pressed Next was a guest, and "Verify to reconnect" did nothing for guest requesters. Archives also vanished at 24 hours, with no sign that reconnecting would later cost money.
+- **Decision:** `social.create` accepts a `RECONNECT` to a live (unexpired) guest; other kinds still need a verified target. `social.respond` lets a guest decline but requires verification to accept. A guest who verifies with Google keeps the same user id; if the Google account or email already belongs to another user, `oauth.finish` moves the guest's pending `RECONNECT` requests to that account, so the request survives either way. A `quick_chat_archives` row's `expires_at` stays the end of the free 24-hour grace period; the row is now kept for `ARCHIVE_KEEP_MS` (6 more days, 7 days after Next) before cleanup. During that time `/api/quick-chat-history` returns `grace_over=1`, the UI shows a disabled **Pay to reconnect**, and `social.create` returns 402. No migration is needed.
+- **Alternatives:** (1) Keep reconnect verified-only on both sides. This leaves most quick-chat partners (guests) unreachable. (2) Add a separate `archive_expires_at` column. This is clearer, but needs a migration for a value derivable from `expires_at`.
+- **Revisit:** When paid checkout exists, let `social.create` accept a paid `RECONNECT` after the grace period, and change the `reconnect_price` literal.
+
 ## PD-03: Quick-chat profile card and name reveal
 
 - **Date/status:** 2026-12-13 / ACCEPTED (product owner request). Amends FR-12 presentation and removes picture consent; thresholds (5 each ASL, 10 each picture) are unchanged.

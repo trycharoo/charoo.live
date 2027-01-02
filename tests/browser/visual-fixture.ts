@@ -7,7 +7,11 @@ export const visualIds = {
   contact: "20000000-0000-4000-8000-000000000002",
   public: "20000000-0000-4000-8000-000000000003",
 };
-export async function visualFixture(context: BrowserContext, signedIn = true) {
+export async function visualFixture(
+  context: BrowserContext,
+  signedIn = true,
+  verified = true,
+) {
   await context.addInitScript(() => {
     class Socket {
       static OPEN = 1;
@@ -45,7 +49,7 @@ export async function visualFixture(context: BrowserContext, signedIn = true) {
   const user = {
     id: visualIds.user,
     displayName: profile.displayName,
-    verified: true,
+    verified,
     role: "ADMIN",
     profile,
     status: "Online",
@@ -143,7 +147,7 @@ export async function visualFixture(context: BrowserContext, signedIn = true) {
           last_chatted_at: common.last_activity,
           archived_at: common.last_activity,
           expires_at: "2026-11-01T08:10:00.000Z",
-          reconnectable: true,
+          grace_over: 0,
         },
       ];
     else if (

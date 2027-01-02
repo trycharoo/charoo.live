@@ -30,6 +30,7 @@ import {
   publicUser,
   audit,
   auditStatement,
+  ARCHIVE_KEEP_MS,
   type Actor,
   type RoomRecord,
 } from "../shared/data";
@@ -223,6 +224,14 @@ export class AppCoordinator extends DurableObject<Env> {
               );
               await env.DB.batch(writes);
             }
+            // A guest signing in to another account keeps reconnect requests
+            // waiting for their answer (PD-04 "Verify to accept").
+            if (u && !u.verified && u.id !== id)
+              await run(
+                env,
+                "UPDATE OR IGNORE social_requests SET target_id=? WHERE target_id=? AND kind='RECONNECT' AND state='PENDING' AND requester_id<>?",
+                [id, u.id, id],
+              );
             // Consent was required to start this flow (oauth.start body).
             await this.consent(id);
             return this.issue(id, "google", actor?.sessionHash);
@@ -396,9 +405,15 @@ export class AppCoordinator extends DurableObject<Env> {
           case "social.create": {
             requireThat(u?.verified, 403, "Verify your email first");
             const b = requestSchema.parse(input);
-            const target = await user(env, b.targetId);
+            const target = await user(env, b.targetId, {
+              allowExpiredGuest: true,
+            });
+            // A reconnect may go to a live guest; they verify before accepting.
             requireThat(
-              target.verified && target.id !== u.id,
+              target.id !== u.id &&
+                (target.verified ||
+                  (b.kind === "RECONNECT" &&
+                    Date.parse(target.guest_expires_at ?? "") > Date.now())),
               400,
               "Choose another verified user",
             );
@@ -409,15 +424,16 @@ export class AppCoordinator extends DurableObject<Env> {
             );
             let expiresAt = iso(Date.now() + 86400000);
             if (b.kind === "RECONNECT") {
-              // GAP-01 resolved: reconnect is free (reconnect_price is fixed at 0).
-              // Sending requires the requester's own unexpired quick-chat archive
-              // of this peer; once sent, the request waits for the peer's answer.
+              // Reconnect is free during the archive's 24-hour grace period
+              // (`expires_at`); the archive stays listed for ARCHIVE_KEEP_MS after
+              // that, where reconnecting needs payment, which has no checkout yet.
               const archive = await first(
                 env,
                 "SELECT archived_at,expires_at FROM quick_chat_archives WHERE user_id=? AND peer_id=? AND expires_at>? ORDER BY expires_at DESC LIMIT 1",
-                [u.id, target.id, iso()],
+                [u.id, target.id, iso(Date.now() - ARCHIVE_KEEP_MS)],
               );
-              requireThat(archive, 404, "Reconnect window expired");
+              requireThat(archive, 404, "Reconnect unavailable");
+              requireThat(archive.expires_at > iso(), 402, "Pay to reconnect");
               // Consent: a declined reconnect is not re-sent, and an accepted one is not
               // duplicated into a second private room, within the same window.
               requireThat(
@@ -483,7 +499,12 @@ export class AppCoordinator extends DurableObject<Env> {
             return { id };
           }
           case "social.respond": {
-            requireThat(u?.verified, 403, "Verify your email first");
+            // A guest can decline a reconnect, but must verify to accept it.
+            requireThat(
+              u?.verified || (u && !input.accept),
+              403,
+              "Verify your account first",
+            );
             const r = await first(
               env,
               "SELECT * FROM social_requests WHERE id=? AND target_id=?",
@@ -1109,7 +1130,7 @@ export class AppCoordinator extends DurableObject<Env> {
       await env.DB.batch([
         stmt(env, "DELETE FROM sessions WHERE expires_at<=?", [iso()]),
         stmt(env, "DELETE FROM quick_chat_archives WHERE expires_at<=?", [
-          iso(),
+          iso(Date.now() - ARCHIVE_KEEP_MS),
         ]),
         stmt(env, "DELETE FROM email_tokens WHERE expires_at<=?", [iso()]),
         stmt(env, "DELETE FROM oauth_flows WHERE expires_at<=?", [iso()]),
